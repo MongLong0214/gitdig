@@ -2,7 +2,7 @@
 
 **Discover open source you didn’t know to search for.**
 
-Pick **Audio & Music** without typing a word. Or ask a question that stars can’t answer:
+Ask a question that stars can’t answer:
 
 > Can I get timestamped captions while someone is still talking?
 
@@ -26,7 +26,7 @@ Then ask, in any language:
 - Claude Code: `/gitdig just the vocals out of a song, on my Mac, no uploads, no terminal`
 - Codex: `$gitdig just the vocals out of a song, on my Mac, no uploads, no terminal`
 
-You get one verdict: what fits, its biggest catch, how to start, and a link to the exact lines that prove each condition. Then change your mind in the same conversation: “it also has to be free for commercial use”.
+You get one verdict: what fits, its biggest catch, how to start, and links to the source lines gitdig checked. It flags what it couldn’t verify and doesn’t run the recommended apps. Then change your mind in the same conversation: “it also has to be free for commercial use”.
 
 **Who does what.** Your session thinks, on the plan you already pay for. gitdig searches GitHub, reads the source at a fixed revision and prints a link only after finding the quoted text in that file. It calls no model and reads no credentials of either tool.
 
@@ -43,4 +43,4 @@ Not built yet: browsing categories, saving, following and running on a local mod
 - **Make a choice.** Paste a GitHub link to find alternatives. See what you gain, what you lose and which requirements your machine meets.
 - **Follow a question.** Save a project for later, or follow the problem to find out when a release changes the answer.
 
-Discovery runs inside your Codex or Claude Code session (default) or on a local model recommended for your machine. [See the product plan](docs/PRD.md).
+Today, gitdig runs inside Codex or Claude Code. Standalone local model support is planned. [See the product plan](docs/PRD.md).
