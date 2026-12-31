@@ -1,0 +1,188 @@
+"""A fake GitHub behind the httpx mock transport, and the CLI run against it."""
+
+import hashlib
+import io
+import json
+import re
+import shlex
+import sys
+
+import httpx
+import pytest
+
+from gitdig import install
+from gitdig.cli import main
+
+STREAM_PY = """import sys
+
+def stream(audio):
+    for segment in transcribe(audio, timestamps=True):
+        print(segment.start, segment.text)
+"""
+DEMO_PY = "stream(microphone(), local=True)\n"
+README = "# captions\nLive captions with timestamps.\nStart with: captions --live\n"
+BLOCK = re.compile(
+    r'<(data-[0-9a-f]{8}) (\w+)="([^"]*)" lines="(\d+)-(\d+) of (\d+)">\n(.*?)\n</\1>', re.S
+)
+
+
+class World:
+    def __init__(self):
+        self.requests: list[httpx.Request] = []
+        self.repos: dict[str, dict] = {}
+        self.renamed: dict[str, str] = {}
+        self.override = None
+
+    def add_repo(self, name: str, files: dict[str, str | bytes], **item) -> str:
+        sha = hashlib.sha1(name.encode()).hexdigest()
+        item = {
+            "full_name": name,
+            "description": "",
+            "default_branch": "main",
+            "private": False,
+            "stargazers_count": 1,
+            "language": "Python",
+            "topics": [],
+            "license": None,
+            "pushed_at": "2026-11-02T10:00:00Z",
+            "archived": False,
+            "fork": False,
+        } | item
+        self.repos[name.lower()] = {"item": item, "sha": sha, "files": files}
+        return sha
+
+    def sent(self, host: str, path: str = "") -> list[httpx.Request]:
+        return [r for r in self.requests if r.url.host == host and r.url.path.startswith(path)]
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.override:
+            return self.override(request)
+        signed = "authorization" in request.headers
+        host, path = request.url.host, request.url.path
+        if host == "raw.githubusercontent.com":
+            owner, name, sha, file = path.lstrip("/").split("/", 3)
+            repo = self._repo(f"{owner}/{name}", signed)
+            if repo and repo["sha"] == sha and file in repo["files"]:
+                content = repo["files"][file]
+                return httpx.Response(200, content=_bytes(content))
+            return httpx.Response(404)
+        if host != "api.github.com":
+            return httpx.Response(404)
+        if path == "/search/repositories":
+            words = request.url.params["q"].lower().split()
+            found = [r["item"] for r in self.repos.values() if _matches(r["item"], words)]
+            return httpx.Response(200, json={"items": found})
+        parts = path.split("/")
+        name = f"{parts[2]}/{parts[3]}"
+        if name in self.renamed:
+            moved = path.replace(name, self.renamed[name], 1)
+            return httpx.Response(301, headers={"location": f"https://api.github.com{moved}"})
+        repo = self._repo(name, signed)
+        if repo is None:
+            return httpx.Response(404)
+        if len(parts) == 4:
+            return httpx.Response(200, json=repo["item"])
+        if parts[4] == "commits":
+            return httpx.Response(200, text=repo["sha"])
+        if parts[6] != repo["sha"]:
+            return httpx.Response(404)
+        tree = [{"path": p, "type": "blob"} for p in repo["files"]]
+        return httpx.Response(200, json={"sha": repo["sha"], "tree": tree, "truncated": False})
+
+    def _repo(self, name: str, signed: bool) -> dict | None:
+        repo = self.repos.get(name.lower())
+        # A private repository is visible only with a token that allows it.
+        if repo and repo["item"]["private"] and not signed:
+            return None
+        return repo
+
+
+def _bytes(content: str | bytes) -> bytes:
+    return content if isinstance(content, bytes) else content.encode()
+
+
+def _matches(item: dict, words: list[str]) -> bool:
+    # Like GitHub: every word must be in the name, description or topics.
+    text = " ".join([item["full_name"], item["description"] or "", *item["topics"]]).lower()
+    return all(word == "is:public" or word in text for word in words)
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    home, bin_ = tmp_path / "home", tmp_path / "bin"
+    home.mkdir()
+    bin_.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(bin_))
+    for name in ("GITHUB_TOKEN", "GH_TOKEN", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    return home
+
+
+@pytest.fixture
+def world():
+    return World()
+
+
+@pytest.fixture
+def captions(world):
+    """One public repository; returns its revision."""
+    return world.add_repo(
+        "acme/captions",
+        {
+            "README.md": README,
+            "src/stream.py": STREAM_PY,
+            "examples/live demo.py": DEMO_PY,
+            "assets/logo.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+            "package-lock.json": "{}",
+        },
+        description="Live captions",
+        topics=["captions", "speech"],
+        license={"spdx_id": "MIT"},
+    )
+
+
+@pytest.fixture
+def run(world, capsys, monkeypatch):
+    def run(*argv: str, stdin: object = None) -> tuple[int, str, str]:
+        if stdin is not None:
+            text = stdin if isinstance(stdin, str) else json.dumps(stdin)
+            monkeypatch.setattr(sys, "stdin", io.StringIO(text))
+        code = main(list(argv), transport=httpx.MockTransport(world.handle))
+        out, err = capsys.readouterr()
+        return code, out, err
+
+    return run
+
+
+@pytest.fixture
+def pages(run):
+    """Runs a read and then every next command it prints. Returns each call's output and every
+    block printed, as (path, first, last, total, text)."""
+
+    def pages(*argv: str) -> tuple[list[str], list[tuple]]:
+        outputs, blocks = [], []
+        while argv:
+            code, out, _ = run(*argv)
+            assert code == 0
+            outputs.append(out)
+            blocks += [(m[3], int(m[4]), int(m[5]), int(m[6]), m[7]) for m in BLOCK.finditer(out)]
+            nexts = [line for line in out.splitlines() if line.startswith("Next: ")]
+            argv = tuple(shlex.split(nexts[0].removeprefix("Next: "))[1:]) if nexts else ()
+            assert len(outputs) < 50
+        return outputs, blocks
+
+    return pages
+
+
+@pytest.fixture
+def skill(tmp_path, monkeypatch):
+    """The packaged skill, or a stand-in outside the repository while it is not written yet."""
+    if install.SKILL.is_file():
+        return install.SKILL.read_text(encoding="utf-8")
+    stand_in = tmp_path / "stand-in" / "SKILL.md"
+    stand_in.parent.mkdir()
+    stand_in.write_text("---\nname: gitdig\ndescription: stand-in\n---\nStand-in skill.\n")
+    monkeypatch.setattr(install, "SKILL", stand_in)
+    return stand_in.read_text()

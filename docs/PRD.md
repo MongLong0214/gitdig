@@ -13,6 +13,8 @@ For people choosing software on GitHub, the scarce resource is time to evaluate 
 - **Missing topic:** Type “한글 서체”. Keep “Explore ‘한글 서체’” first, even with zero matches. Similar topics are suggestions below it. Enter explores the original phrase. Never silently substitute a broader category. Following makes it a shortcut next time.
 - **Specific need:** Ask in English or Korean, or refine a result with “on macOS, no cloud upload”. Display the interpreted task, must-haves and exclusions as editable text. Preserve them through back, setup and retry. Only ask a clarifying question when different meanings would change the shortlist.
 
+**Inside Codex or Claude Code:** The same starting points work as a message to the session: a category, a topic, a task or a link. A follow-up message narrows or changes the conditions.
+
 Filter suggestions locally. No inference on launch, typing, navigation or reading saved results. Start setup only when needed and resume the chosen task afterwards.
 
 **Starting from a tool:** Paste a public GitHub repository link alone to find substitutes, or append “same workflow, less setup”. Use the linked project as the baseline, not a recommendation for itself. If the user asks about that project directly, answer that question first. When a link cannot be read, keep the request and offer to edit the link or continue by description. Do not guess what the repository does.
@@ -48,10 +50,10 @@ A user needs timestamped captions while a speaker keeps talking. The [stream exa
 
 ## Two ways to run discovery
 
-- **Subscription (default):** Only support integrations explicitly permitted for this use and covered by the user’s plan. Verify access before analysis. If billing is unclear or quota is exhausted, stop and explain the next action. No separate API billing or automatic mode switch.
+- **In the session you already have (default):** A skill for Codex and Claude Code. The person’s own session interprets the need, chooses and judges. The shared gitdig command searches GitHub, reads source at a fixed revision, and prints a link only after finding the quoted text in that file. Gitdig does not read either tool’s credentials, call a model or switch anyone to API billing. The session’s own plan and limits apply. A separate ChatGPT sign-in for use outside a session is on hold.
 - **Local:** Recommend one tested model and quantization that fits the runtime, accelerator, available memory including context overhead, and disk. Prefer accuracy on repository decisions, then speed. Show download size, reason and test date before consent. Remember the choice. If none fits, say why. Never send local inference to a hosted model.
 
-Show what goes to GitHub (search terms and public repository requests) and, in subscription mode, to the provider (task and selected public evidence). Local inference still needs GitHub for fresh results. No model means no new recommendations.
+Show what goes to GitHub (search terms and public repository requests) and, in a session, to that tool’s provider (the task and the public files it reads, like any other prompt). Local inference still needs GitHub for fresh results. No model means no new recommendations.
 
 ## Save a project or follow a question
 
@@ -71,7 +73,7 @@ Display real stages and completed counts. Keep focus stable as results arrive. C
 
 ## Release checks
 
-- From a clean setup, use a category without typing, explore an unlisted Korean topic, and refine a task without losing an exclusion. Repeat on both inference routes. No surprise calls or charges.
+- From a clean setup, use a category without typing, explore an unlisted Korean topic, and refine a task without losing an exclusion. Repeat in Codex, in Claude Code and on the local route. No surprise calls or charges.
 - Compare the same tasks against ordinary GitHub search. Record time to a supported decision, missed useful candidates, false recommendations and model calls. Include a low-star fit, a popular mismatch, a demo mistaken for an app and an unreleased fix. Any invented citation or violated hard constraint fails that case.
 - Walk through category → task → constraint → compare → save → back → reopen offline. Check for repeated entry, surprise setup, lost focus, extra inference and stale claims. Repeat with a link and an explicit target different from the host. Test Korean input composition and a narrow terminal.
 - Interrupt a refresh across two interests, then retry and reopen. No lost changes, duplicate rows or false “nothing new”.
