@@ -44,3 +44,7 @@ Not built yet: browsing categories, saving, following and running on a local mod
 - **Follow a question.** Save a project for later, or follow the problem to find out when a release changes the answer.
 
 Today, gitdig runs inside Codex or Claude Code. Standalone local model support is planned. [See the product plan](docs/PRD.md).
+
+## License
+
+[MIT](LICENSE)
