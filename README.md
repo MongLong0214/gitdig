@@ -12,6 +12,22 @@ Pick **Audio & Music** without typing a word. Or ask a question that stars can�
 
 *Hand-checked example, not a live result. Gitdig is in development.*
 
+## Try it
+
+With [uv](https://docs.astral.sh/uv/) installed:
+
+```sh
+uvx --from git+https://github.com/MongLong0214/gitdig gitdig "live captions with timestamps while someone is talking"
+```
+
+What works today: one question, in any language, gets one verdict. gitdig turns the question into GitHub searches, reads the source of up to three public repositories and names the best fit, linking only to lines it found in the source. It runs on your ChatGPT plan: the first run in a terminal opens your browser to sign in. Your question and selected public code go to OpenAI under that plan; search terms go to GitHub.
+
+Not built yet: categories, alternatives to a linked project, machine requirements, saving, following and local models.
+
+- Higher GitHub limits: `GITHUB_TOKEN=$(gh auth token) gitdig "…"`
+- Sign out of ChatGPT: `gitdig --sign-out`
+- From a clone: `uv sync`, then `uv run gitdig "…"`. Tests: `uv run pytest`.
+
 ## What we’re building
 
 - **Explore a field.** Find different things you can do, not five variations of the same tool. Any topic works as a starting point, even if it isn’t listed.
