@@ -1,6 +1,6 @@
 ---
 name: gitdig
-description: Find open source on GitHub that does what someone needs, with every claim checked in the project's source. Use when the person wants a tool, app or library for a job, an alternative to one they use, or to know whether a project meets a condition. Not for questions about the code in the current workspace.
+description: Find open source on GitHub that does what someone needs, with each must-have checked in the project's source. Use when the person wants a tool, app or library for a job, an alternative to one they use, or to know whether a project meets a condition. Not for questions about the code in the current workspace.
 allowed-tools: Bash(gitdig search *) Bash(gitdig read *) Bash(gitdig check *)
 ---
 
@@ -37,8 +37,19 @@ gitdig read OWNER/NAME@REVISION src/stream.py docs/install.md:40-120
 
 The first form prints the revision, README and file list. Then open the files that would prove or
 disprove the must-haves: the entry point, the implementation, examples, tests. A README's promise is
-weaker than the code that keeps it. Look for what would rule the project out, and for a note that its
-maintainers have moved to a successor; if they have, read the successor too.
+weaker than the code that keeps it, so look in the code for at least the must-have that decides. Look
+for what would rule the project out, and for a note that its maintainers have moved to a successor; if
+they have, read the successor too.
+
+In a long file, search all of it instead of paging through:
+
+```sh
+gitdig read OWNER/NAME@REVISION src/server.py --find 'upload|https?://'
+```
+
+Run every gitdig command as it is, without `head`, `grep` or other pipes. Its output already fits, and
+when something is left out the last line is the command that continues. What you did not see in one
+part of a file is not missing from the file.
 
 ## 4. Check
 
@@ -68,8 +79,13 @@ If it reports a quote it could not find, copy that quote again from the file or 
 
 ## 5. Answer
 
-Show the printed result in full, links included, and add nothing it did not check. When nothing fits,
-say what is in the way and offer one condition that could change. Do not relax it yourself.
+Give the printed verdict: every must-have with its status, reason and link, the catch, how to start,
+and the others you read. Lay it out to suit the conversation, but keep the statuses, the links and the
+note that something is only what the documentation says. Only the must-haves were checked against a
+quote; if you add anything else, say it was not checked.
+
+When nothing fits, say what is in the way and offer one condition that could change. Do not relax it
+yourself.
 
 ## When the person changes a condition
 

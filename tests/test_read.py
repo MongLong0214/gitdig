@@ -161,6 +161,32 @@ def test_line_range_directory_missing_and_binary_files(world, captions, run):
     assert "assets/logo.png: binary, not text" in err
 
 
+def test_find_searches_the_whole_file_and_pages_through_every_match(world, pages, run):
+    big = "".join(
+        f"{n:05d} " + ("Upload(" if n % 10 == 0 else "") + "x" * 60 + "\n" for n in range(1, 3001)
+    )
+    sha = world.add_repo("acme/big", {"src/big.py": big, "src/other.py": "pass\n"})
+
+    outputs, blocks = pages(
+        "read", f"acme/big@{sha}", "src/big.py", "src/other.py", "--find", "upload"
+    )
+
+    assert len(outputs) >= 2
+    assert all(len(out) <= 25_000 for out in outputs)
+    text = "\n".join(block[4] for block in blocks)
+    assert [line[:5] for line in text.split("\n") if "Upload(" in line] == [
+        f"{n:05d}" for n in range(10, 3001, 10)
+    ]
+    assert "src/other.py: no match in lines 1-1 of 1." in outputs[-1]
+
+    code, out, _ = run("read", f"acme/big@{sha}", "src/", "--find", "OTHER")
+    assert code == 0
+    assert "src/other.py" in out and "src/big.py" not in out
+    code, _, err = run("read", f"acme/big@{sha}", "src/big.py", "--find", "upload(")
+    assert code == 1
+    assert "is not a valid pattern" in err
+
+
 def test_the_token_is_never_sent_to_raw_githubusercontent(world, captions, run, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "test-token")
     verdict = {

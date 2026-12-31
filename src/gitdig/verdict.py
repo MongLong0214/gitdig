@@ -17,6 +17,7 @@ FITS, NEEDS_CHECKING, DOES_NOT_FIT = "Fits", "Needs checking", "Does not fit"
 RANK = {FITS: 0, NEEDS_CHECKING: 1, DOES_NOT_FIT: 2}
 NAME = re.compile(r"[A-Za-z0-9-]+/[\w.-]+", re.ASCII)
 REVISION = re.compile(r"[0-9a-f]{40}")
+DOCUMENTATION = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt")
 
 
 @dataclass
@@ -33,6 +34,7 @@ class Check:
     status: str
     reason: str
     link: str | None = None
+    documentation: bool = False
 
 
 @dataclass
@@ -196,7 +198,8 @@ def _judge(repo: Repo, answer: dict, must_haves: list[str], say: Say) -> Result:
         elif status != "unknown":
             status, reason = "unknown", f"{reason} (quote not found in the source)"
             say(f"{repo.name}, must-have {number} ({one_line(must_have)}): {_why(repo, path)}")
-        checks.append(Check(must_have, status, reason, link))
+        documentation = bool(span) and path.lower().endswith(DOCUMENTATION)
+        checks.append(Check(must_have, status, reason, link, documentation))
     statuses = {check.status for check in checks}
     if "unmet" in statuses:
         verdict = DOES_NOT_FIT
@@ -249,7 +252,10 @@ def _render(results: list[Result]) -> str:
         "Must-haves:",
     ]
     for check in best.checks:
-        lines.append(f"  {check.status:<8} {one_line(check.must_have)}: {one_line(check.reason)}")
+        source = " (documentation says so)" if check.documentation else ""
+        lines.append(
+            f"  {check.status:<8} {one_line(check.must_have)}: {one_line(check.reason)}{source}"
+        )
         if check.link:
             lines.append(f"           {check.link}")
     if others:

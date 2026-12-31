@@ -152,11 +152,15 @@ def front(github: GitHub, repo: str, say: Say) -> str:
     return page.render()
 
 
-def files(github: GitHub, repo: str, revision: str, specs: list[str], say: Say) -> tuple[str, bool]:
+def files(
+    github: GitHub, repo: str, revision: str, specs: list[str], find: str | None, say: Say
+) -> tuple[str, bool]:
     """Files, line ranges and directory lists at one revision, and whether anything was printed.
-    Files come from raw.githubusercontent.com with no API request and no token."""
+    With find, only the lines (or listed paths) it matches. Files come from
+    raw.githubusercontent.com with no API request and no token."""
     wanted = [_spec(spec) for spec in specs]
-    page = Page(f"{repo}@{revision}", specs)
+    pattern = _pattern(find) if find is not None else None
+    page = Page(f"{repo}@{revision}", specs, find)
     tree: list[str] | None = None
     for index, (spec, path, first, last) in enumerate(wanted):
         if path.endswith("/"):
@@ -169,6 +173,11 @@ def files(github: GitHub, repo: str, revision: str, specs: list[str], say: Say) 
             if not lines:
                 say(f"{path}: no readable files there at {revision}")
                 continue
+            if pattern:
+                lines = [p for p in lines if pattern.search(p)]
+                if not lines:
+                    page.note(f'No path under {path} matches "{find}".')
+                    continue
         else:
             try:
                 lines = _lines(github.file(repo, revision, path))
@@ -180,6 +189,8 @@ def files(github: GitHub, repo: str, revision: str, specs: list[str], say: Say) 
             continue
         if path.endswith("/") and last is None:
             done = page.listing(path, spec, lines)
+        elif pattern and not path.endswith("/"):
+            done = page.matches(path, lines, first, last or len(lines), pattern)
         else:
             kind = "directory" if path.endswith("/") else "file"
             done = page.lines(kind, path, spec, lines, first, len(lines) if last is None else last)
@@ -202,6 +213,13 @@ def _spec(spec: str) -> tuple[str, str, int, int | None]:
     return spec, path, first, last
 
 
+def _pattern(find: str) -> re.Pattern:
+    try:
+        return re.compile(find, re.IGNORECASE)
+    except re.error as error:
+        raise Problem(f'--find "{find}" is not a valid pattern: {error}.') from None
+
+
 def _lines(text: str) -> list[str]:
     # Cleaning keeps every newline, so these are the line numbers GitHub shows.
     lines = clean(text).split("\n")
@@ -218,17 +236,51 @@ class Page:
     """One call's stdout, at most BUDGET characters. Whatever does not fit goes into one exact
     next command, so that reading page by page gives back everything."""
 
-    def __init__(self, target: str, specs: list[str]):
+    def __init__(self, target: str, specs: list[str], find: str | None = None):
         self.tag = _tag()
         self.target = target
+        self.suffix = f" --find {shlex.quote(find)}" if find is not None else ""
         self.parts = [NOTE.format(tag=self.tag)]
         self.next: list[str] = []
         self.printed = False
         # Room for the next command, which can name every spec again with a line range.
         self.reserve = 300 + len(target) + sum(len(shlex.quote(spec)) + 20 for spec in specs)
+        self.reserve += len(self.suffix)
 
     def room(self) -> int:
         return BUDGET - sum(len(part) + 1 for part in self.parts) - self.reserve
+
+    def note(self, text: str) -> None:
+        self.parts.append(text)
+        self.printed = True
+
+    def matches(
+        self, path: str, lines: list[str], first: int, last: int, pattern: re.Pattern
+    ) -> bool:
+        """The matching lines from first to last, each with two lines around it."""
+        last = min(last, len(lines))
+        spans: list[list[int]] = []
+        for number in range(first, last + 1):
+            if pattern.search(lines[number - 1]):
+                start, end = max(first, number - 2), min(last, number + 2)
+                if spans and start <= spans[-1][1] + 1:
+                    spans[-1][1] = end
+                else:
+                    spans.append([start, end])
+        if not spans:
+            self.note(f"{path}: no match in lines {first}-{last} of {len(lines)}.")
+        for index, (start, end) in enumerate(spans):
+            size = sum(len(line) + 1 for line in lines[start - 1 : end]) + 2 * len(path) + 350
+            fits = size <= self.room()
+            if not fits and self.printed:
+                self.next.append(f"{path}:{start}-{last}")
+                return False
+            self.lines("file", path, path, lines, start, end)
+            if not fits:
+                # Lines too long for one call: their start is shown, the search goes on after them.
+                self.next = [f"{path}:{end + 1}-{last}"] if index + 1 < len(spans) else []
+                return not self.next
+        return True
 
     def lines(
         self, kind: str, path: str, spec: str, lines: list[str], first: int, last: int
@@ -295,5 +347,5 @@ class Page:
         parts = self.parts
         if self.next:
             specs = " ".join(shlex.quote(spec) for spec in self.next)
-            parts = [*parts, f"Next: gitdig read {self.target} {specs}"]
+            parts = [*parts, f"Next: gitdig read {self.target} {specs}{self.suffix}"]
         return "\n".join(parts)

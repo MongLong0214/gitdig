@@ -132,7 +132,9 @@ def test_nothing_fits_names_the_closest_and_its_blocker(world, captions, run):
 
     assert code == 0
     assert out.splitlines()[0] == "Nothing gitdig read fits. Closest: acme/captions"
-    assert "  unmet    Timestamps while speaking: Only after a pause." in out
+    assert (
+        "  unmet    Timestamps while speaking: Only after a pause. (documentation says so)" in out
+    )
     assert f"/{captions}/README.md?plain=1#L1-L1" in out
 
 

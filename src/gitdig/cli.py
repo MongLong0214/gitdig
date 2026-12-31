@@ -41,10 +41,14 @@ def parser() -> Parser:
         help="read a repository, or files at a revision",
         description="gitdig read OWNER/NAME prints the record, README and file list. "
         "gitdig read OWNER/NAME@REVISION PATH [PATH ...] prints files at that revision; "
-        "PATH:START-END prints some lines and DIR/ lists a directory.",
+        "PATH:START-END prints some lines and DIR/ lists a directory. --find searches the whole "
+        "file, or the paths under DIR/.",
     )
     reader.add_argument("target", metavar="OWNER/NAME[@REVISION]")
     reader.add_argument("paths", nargs="*", metavar="PATH")
+    reader.add_argument(
+        "--find", metavar="PATTERN", help="print only matching lines (regular expression, any case)"
+    )
     commands.add_parser("check", help="check a verdict given as JSON on stdin")
     commands.add_parser("setup", help="install the gitdig skill for Claude Code and Codex")
     return top
@@ -88,7 +92,7 @@ def _run(args: argparse.Namespace, data: object, github: GitHub) -> int:
         return 0
     repo, revision = read.target(args.target)
     if revision is None:
-        if args.paths:
+        if args.paths or args.find is not None:
             raise Problem(
                 f"Files are read at a revision: gitdig read {repo}@REVISION PATH. "
                 f"gitdig read {repo} prints the revision."
@@ -97,7 +101,7 @@ def _run(args: argparse.Namespace, data: object, github: GitHub) -> int:
         return 0
     if not args.paths:
         raise Problem(f"Name what to read at that revision: gitdig read {repo}@{revision} PATH")
-    text, printed = read.files(github, repo, revision, args.paths, say)
+    text, printed = read.files(github, repo, revision, args.paths, args.find, say)
     if text:
         show(text)
     return 0 if printed else 1
