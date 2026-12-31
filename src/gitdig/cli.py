@@ -1,48 +1,72 @@
-"""gitdig <need>: one verdict on stdout, progress and problems on stderr."""
+"""gitdig: the shared CLI a Codex or Claude Code session calls to search GitHub, read public code at a
+fixed revision and check its verdict. Results on stdout, notes and problems on stderr."""
 
 import argparse
+import json
 import os
 import sys
 from importlib.metadata import version
 
 import httpx
 
-from gitdig.chatgpt import USAGE_URL, ChatGPT, ChatGPTError
-from gitdig.discover import clean, discover
-from gitdig.github import GitHub, GitHubError
+from gitdig import install, read, verdict
+from gitdig.github import GitHub, Problem
+from gitdig.verdict import clean
 
-CONSENT = f"""gitdig answers with your ChatGPT plan. It sends your question and selected public code
-to OpenAI under that plan, and search terms to GitHub.
-OpenAI will ask you to allow gitdig to use the plan. That does not give gitdig access to your
-ChatGPT conversations, and you can remove it any time at {USAGE_URL}
-Press Enter to continue with ChatGPT in your browser, or Ctrl-C to cancel."""
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str):
+        raise Problem(f"{self.format_usage().rstrip()}\n{self.prog}: {message}")
 
 
 def say(message: str) -> None:
     print(clean(message), file=sys.stderr, flush=True)
 
 
-def main(argv: list[str] | None = None, transport: httpx.BaseTransport | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="gitdig", description="Find open source that fits a need, checked in its source."
-    )
-    parser.add_argument("need", nargs="*", help="what you need, in any language")
-    parser.add_argument("--sign-out", action="store_true", help="sign out of ChatGPT")
-    parser.add_argument("--version", action="version", version=f"gitdig {version('gitdig')}")
-    args = parser.parse_args(argv)
-    need = " ".join(args.need).strip()
-    if not need and not args.sign_out:
-        parser.error('say what you need, e.g. gitdig "live captions with timestamps"')
+def show(text: str) -> None:
+    print(clean(text), flush=True)
 
+
+def parser() -> Parser:
+    top = Parser(
+        prog="gitdig",
+        description="Search GitHub, read public code at a fixed revision and check a verdict.",
+    )
+    top.add_argument("--version", action="version", version=f"gitdig {version('gitdig')}")
+    commands = top.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    search = commands.add_parser("search", help="search public repositories, one to five queries")
+    search.add_argument("queries", nargs="+", metavar="QUERY", help="one query per argument")
+    reader = commands.add_parser(
+        "read",
+        help="read a repository, or files at a revision",
+        description="gitdig read OWNER/NAME prints the record, README and file list. "
+        "gitdig read OWNER/NAME@REVISION PATH [PATH ...] prints files at that revision; "
+        "PATH:START-END prints some lines and DIR/ lists a directory.",
+    )
+    reader.add_argument("target", metavar="OWNER/NAME[@REVISION]")
+    reader.add_argument("paths", nargs="*", metavar="PATH")
+    commands.add_parser("check", help="check a verdict given as JSON on stdin")
+    commands.add_parser("setup", help="install the gitdig skill for Claude Code and Codex")
+    return top
+
+
+def main(argv: list[str] | None = None, transport: httpx.BaseTransport | None = None) -> int:
     try:
-        timeout = httpx.Timeout(30.0, read=300.0)
+        args = parser().parse_args(argv)
+        if args.command == "setup":
+            show(install.setup())
+            return 0
+        data = _stdin() if args.command == "check" else None
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         headers = {"User-Agent": f"gitdig/{version('gitdig')}"}
-        with httpx.Client(transport=transport, timeout=timeout, headers=headers) as http:
-            return _run(http, need, args.sign_out)
+        with httpx.Client(
+            transport=transport, timeout=30.0, headers=headers, follow_redirects=True
+        ) as http:
+            return _run(args, data, GitHub(http, token))
     except KeyboardInterrupt:
         say("Cancelled.")
         return 130
-    except (ChatGPTError, GitHubError) as error:
+    except Problem as error:
         say(str(error))
         return 1
     except httpx.TimeoutException as error:
@@ -55,33 +79,39 @@ def main(argv: list[str] | None = None, transport: httpx.BaseTransport | None = 
         return 1
 
 
-def _run(http: httpx.Client, need: str, sign_out: bool) -> int:
-    chatgpt = ChatGPT(http)
-    if sign_out:
-        confirmed = chatgpt.sign_out()
-        if confirmed is None:
-            say("You are not signed in to ChatGPT.")
-        elif confirmed:
-            say("Signed out of ChatGPT.")
-        else:
-            say(
-                "Signed out on this computer, but OpenAI did not confirm the revocation. "
-                f"You can disconnect gitdig at {USAGE_URL}"
-            )
+def _run(args: argparse.Namespace, data: object, github: GitHub) -> int:
+    if args.command == "search":
+        show(read.search(github, args.queries))
         return 0
+    if args.command == "check":
+        show(verdict.check(github, data, say))
+        return 0
+    repo, revision = read.target(args.target)
+    if revision is None:
+        if args.paths:
+            raise Problem(
+                f"Files are read at a revision: gitdig read {repo}@REVISION PATH. "
+                f"gitdig read {repo} prints the revision."
+            )
+        show(read.front(github, repo, say))
+        return 0
+    if not args.paths:
+        raise Problem(f"Name what to read at that revision: gitdig read {repo}@{revision} PATH")
+    text, printed = read.files(github, repo, revision, args.paths, say)
+    if text:
+        show(text)
+    return 0 if printed else 1
 
-    if not chatgpt.signed_in:
-        if not sys.stdin.isatty():
-            say("Not signed in to ChatGPT. Run gitdig once in a terminal to sign in.")
-            return 1
-        say(CONSENT)
-        if not sys.stdin.readline():
-            raise KeyboardInterrupt
-        if chatgpt.sign_in(say):
-            say(f"You're using your ChatGPT plan. Manage usage at {USAGE_URL}")
 
-    model = chatgpt.model()
-    say(f"Using ChatGPT plan · {model.get('display_name') or model['slug']}")
-    github = GitHub(http, os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
-    print(clean(discover(need, chatgpt.ask, github, say)))
-    return 0
+def _stdin() -> object:
+    if sys.stdin.isatty():
+        raise Problem(
+            "gitdig check reads the verdict as JSON on stdin: gitdig check < verdict.json"
+        )
+    try:
+        return json.loads(sys.stdin.read())
+    except json.JSONDecodeError as error:
+        raise Problem(
+            f"gitdig check needs JSON on stdin: {error.msg} at line {error.lineno}, "
+            f"column {error.colno}."
+        ) from None

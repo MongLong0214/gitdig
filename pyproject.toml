@@ -1,13 +1,11 @@
 [project]
 name = "gitdig"
 version = "0.1.0"
-description = "Ask for what you need and get one verdict, checked against the source of real GitHub projects."
+description = "The CLI a Codex or Claude Code session calls to search GitHub, read public code at a fixed revision and check its verdict."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "filelock",
     "httpx",
-    "pyjwt[crypto]",
 ]
 
 [project.scripts]

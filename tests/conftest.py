@@ -1,22 +1,16 @@
-"""A fake GitHub and OpenAI behind one httpx mock transport, and the CLI run against them."""
+"""A fake GitHub behind the httpx mock transport, and the CLI run against it."""
 
 import hashlib
 import io
 import json
-import socket
-import threading
-import time
-import urllib.request
-import webbrowser
-from datetime import UTC, datetime
-from urllib.parse import parse_qsl, urlencode, urlsplit
+import re
+import shlex
+import sys
 
 import httpx
-import jwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
 
-from gitdig.chatgpt import ISSUER, SCOPES
+from gitdig import install
 from gitdig.cli import main
 
 STREAM_PY = """import sys
@@ -27,62 +21,19 @@ def stream(audio):
 """
 DEMO_PY = "stream(microphone(), local=True)\n"
 README = "# captions\nLive captions with timestamps.\nStart with: captions --live\n"
-
-
-def sse(events: list[dict]) -> bytes:
-    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
-
-
-def completed(answer: dict) -> list[dict]:
-    text = json.dumps(answer)
-    return [
-        {"type": "response.created", "response": {"id": "resp_1"}},
-        {"type": "response.output_text.delta", "delta": text[:20]},
-        {"type": "response.output_text.delta", "delta": text[20:]},
-        {"type": "response.completed", "response": {"id": "resp_1", "status": "completed"}},
-    ]
-
-
-def check(
-    number: int, status: str, path: str = "", quote: str = "", reason: str = "Shown."
-) -> dict:
-    return {"number": number, "status": status, "reason": reason, "path": path, "quote": quote}
-
-
-def verdict(
-    *checks: dict, gets: str = "Live captions in the terminal.", successor: str = ""
-) -> dict:
-    return {
-        "kind": "app",
-        "gets": gets,
-        "catch": "Needs a microphone.",
-        "start": "Run captions --live",
-        "successor": successor,
-        "checks": list(checks),
-    }
-
-
-class TTY(io.StringIO):
-    def isatty(self) -> bool:
-        return True
+BLOCK = re.compile(
+    r'<(data-[0-9a-f]{8}) (\w+)="([^"]*)" lines="(\d+)-(\d+) of (\d+)">\n(.*?)\n</\1>', re.S
+)
 
 
 class World:
-    def __init__(self, key):
-        self.key = key
+    def __init__(self):
         self.requests: list[httpx.Request] = []
         self.repos: dict[str, dict] = {}
-        self.answers: dict = {}
-        self.verdicts: dict[str, dict] = {}
-        self.models = [{"slug": "gpt-test", "display_name": "GPT Test", "visibility": "list"}]
-        self.granted = SCOPES
-        self.id_nonce = None
-        self.authorize: dict = {}
-        self.refresh = (200, {})
-        self.revoke_status = 200
-        self.revoked: set[str] = set()
+        self.renamed: dict[str, str] = {}
+        self.override = None
 
-    def add_repo(self, name: str, files: dict[str, str], **item) -> str:
+    def add_repo(self, name: str, files: dict[str, str | bytes], **item) -> str:
         sha = hashlib.sha1(name.encode()).hexdigest()
         item = {
             "full_name": name,
@@ -90,217 +41,148 @@ class World:
             "default_branch": "main",
             "private": False,
             "stargazers_count": 1,
+            "language": "Python",
+            "topics": [],
+            "license": None,
+            "pushed_at": "2026-11-02T10:00:00Z",
+            "archived": False,
+            "fork": False,
         } | item
-        self.repos[name] = {"item": item, "sha": sha, "files": files}
+        self.repos[name.lower()] = {"item": item, "sha": sha, "files": files}
         return sha
 
     def sent(self, host: str, path: str = "") -> list[httpx.Request]:
         return [r for r in self.requests if r.url.host == host and r.url.path.startswith(path)]
 
-    def model_requests(self) -> list[dict]:
-        return [json.loads(r.content) for r in self.sent("api.openai.com", "/v1/responses")]
-
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if self.override:
+            return self.override(request)
+        signed = "authorization" in request.headers
         host, path = request.url.host, request.url.path
-        if host == "api.github.com":
-            return self._github(path)
         if host == "raw.githubusercontent.com":
             owner, name, sha, file = path.lstrip("/").split("/", 3)
-            repo = self.repos.get(f"{owner}/{name}")
+            repo = self._repo(f"{owner}/{name}", signed)
             if repo and repo["sha"] == sha and file in repo["files"]:
-                return httpx.Response(200, text=repo["files"][file])
+                content = repo["files"][file]
+                return httpx.Response(200, content=_bytes(content))
             return httpx.Response(404)
-        if host == "api.openai.com" and request.headers["authorization"] in self.revoked:
-            return httpx.Response(
-                401, json={"error": {"code": "subscription_sharing_invalid_user"}}
-            )
-        if host == "api.openai.com" and path == "/v1/models":
-            return httpx.Response(200, json={"models": self.models})
-        if host == "api.openai.com" and path == "/v1/responses":
-            return self._respond(json.loads(request.content))
-        if host == "auth.openai.com":
-            return self._auth(path, dict(parse_qsl(request.content.decode())))
-        return httpx.Response(404)
-
-    def _github(self, path: str) -> httpx.Response:
+        if host != "api.github.com":
+            return httpx.Response(404)
         if path == "/search/repositories":
-            return httpx.Response(200, json={"items": [r["item"] for r in self.repos.values()]})
+            words = request.url.params["q"].lower().split()
+            found = [r["item"] for r in self.repos.values() if _matches(r["item"], words)]
+            return httpx.Response(200, json={"items": found})
         parts = path.split("/")
-        repo = self.repos.get(f"{parts[2]}/{parts[3]}")
+        name = f"{parts[2]}/{parts[3]}"
+        if name in self.renamed:
+            moved = path.replace(name, self.renamed[name], 1)
+            return httpx.Response(301, headers={"location": f"https://api.github.com{moved}"})
+        repo = self._repo(name, signed)
         if repo is None:
             return httpx.Response(404)
+        if len(parts) == 4:
+            return httpx.Response(200, json=repo["item"])
         if parts[4] == "commits":
             return httpx.Response(200, text=repo["sha"])
+        if parts[6] != repo["sha"]:
+            return httpx.Response(404)
         tree = [{"path": p, "type": "blob"} for p in repo["files"]]
         return httpx.Response(200, json={"sha": repo["sha"], "tree": tree, "truncated": False})
 
-    def _respond(self, body: dict) -> httpx.Response:
-        name = body["text"]["format"]["name"]
-        if name == "verdict":
-            text = body["input"][0]["content"]
-            answer = next(v for repo, v in self.verdicts.items() if f"Repository: {repo} " in text)
-        else:
-            answer = self.answers[name]
-        events = answer if isinstance(answer, list) else completed(answer)
-        return httpx.Response(
-            200, content=sse(events), headers={"content-type": "text/event-stream"}
-        )
-
-    def _auth(self, path: str, form: dict) -> httpx.Response:
-        if path == "/.well-known/jwks.json":
-            jwk = jwt.algorithms.RSAAlgorithm.to_jwk(self.key.public_key(), as_dict=True)
-            return httpx.Response(200, json={"keys": [jwk | {"kid": "test-key", "alg": "RS256"}]})
-        if path == "/api/accounts/oauth/revoke":
-            return httpx.Response(self.revoke_status)
-        if form.get("grant_type") == "refresh_token":
-            status, body = self.refresh
-            return httpx.Response(status, json=body)
-        now = int(time.time())
-        claims = {
-            "iss": ISSUER,
-            "aud": form["client_id"],
-            "sub": "user-1",
-            "email": "person@example.com",
-            "iat": now,
-            "exp": now + 3600,
-            "nonce": self.id_nonce or self.authorize["nonce"],
-        }
-        id_token = jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": "test-key"})
-        return httpx.Response(
-            200,
-            json={
-                "access_token": "access-1",
-                "refresh_token": "refresh-1",
-                "id_token": id_token,
-                "token_type": "Bearer",
-                "expires_in": 3600,
-                "scope": self.granted,
-            },
-        )
-
-    def browser(self, **reply):
-        """Stands in for the system browser: hits the real loopback listener like OpenAI would."""
-
-        def open_(url: str) -> bool:
-            self.authorize = dict(parse_qsl(urlsplit(url).query))
-            redirect = self.authorize["redirect_uri"]
-            query = {
-                "code": "code-1",
-                "state": self.authorize["state"],
-                "client_id": "oaiapp_issued",
-                "scope": self.granted,
-            } | reply
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-            def visit():
-                # Chrome keeps spare connections open that never send a request.
-                self.spare = socket.create_connection(("127.0.0.1", urlsplit(redirect).port))
-                for target in (
-                    redirect.replace("/auth/callback", "/favicon.ico"),
-                    f"{redirect}?{urlencode(query)}",
-                ):
-                    try:
-                        opener.open(target, timeout=10).read()
-                    except OSError:
-                        pass
-
-            threading.Thread(target=visit, daemon=True).start()
-            return True
-
-        return open_
+    def _repo(self, name: str, signed: bool) -> dict | None:
+        repo = self.repos.get(name.lower())
+        # A private repository is visible only with a token that allows it.
+        if repo and repo["item"]["private"] and not signed:
+            return None
+        return repo
 
 
-@pytest.fixture(scope="session")
-def key():
-    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+def _bytes(content: str | bytes) -> bytes:
+    return content if isinstance(content, bytes) else content.encode()
+
+
+def _matches(item: dict, words: list[str]) -> bool:
+    # Like GitHub: every word must be in the name, description or topics.
+    text = " ".join([item["full_name"], item["description"] or "", *item["topics"]]).lower()
+    return all(word == "is:public" or word in text for word in words)
 
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    for name in ("GITHUB_TOKEN", "GH_TOKEN", "OPENAI_API_KEY"):
+    home, bin_ = tmp_path / "home", tmp_path / "bin"
+    home.mkdir()
+    bin_.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(bin_))
+    for name in ("GITHUB_TOKEN", "GH_TOKEN", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(webbrowser, "open", lambda url: pytest.fail("a real browser was opened"))
-    return tmp_path / "config" / "gitdig"
+    return home
 
 
 @pytest.fixture
-def world(key):
-    return World(key)
+def world():
+    return World()
 
 
 @pytest.fixture
-def scenario(world):
-    """One repository that meets both must-haves, with quotes that are really in its files."""
-    world.add_repo(
+def captions(world):
+    """One public repository; returns its revision."""
+    return world.add_repo(
         "acme/captions",
         {
             "README.md": README,
             "src/stream.py": STREAM_PY,
             "examples/live demo.py": DEMO_PY,
-            "assets/logo.png": "png",
+            "assets/logo.png": b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
             "package-lock.json": "{}",
         },
         description="Live captions",
+        topics=["captions", "speech"],
+        license={"spdx_id": "MIT"},
     )
-    world.answers = {
-        "plan": {
-            "language": "English",
-            "task": "Live captions with timestamps",
-            "must_haves": ["Timestamps while speaking", "Runs locally"],
-            "queries": ["live captions timestamps"],
-        },
-        "pick": {"repositories": ["acme/captions"]},
-        "files": {
-            "repositories": [
-                {
-                    "name": "acme/captions",
-                    "files": ["src/stream.py", "examples/live demo.py", "not/in/tree.py"],
-                }
-            ]
-        },
-    }
-    world.verdicts["acme/captions"] = verdict(
-        check(
-            1,
-            "met",
-            "src/stream.py",
-            "for segment in transcribe(audio, timestamps=True):\n  print(segment.start, segment.text)",
-        ),
-        check(2, "met", "examples/live demo.py", "stream(microphone(), local=True)"),
-    )
-    return world
 
 
 @pytest.fixture
-def record(isolated):
-    """A signed-in account; returns a function that reads the saved record back."""
-    isolated.mkdir(parents=True)
-    saved = {
-        "email": "person@example.com",
-        "issuer": ISSUER,
-        "subject": "user-1",
-        "client_id": "oaiapp_issued",
-        "ext_agent_host_id": "urn:uuid:00000000-0000-4000-8000-000000000000",
-        "id_token": "old-id-token",
-        "access_token": "access-1",
-        "refresh_token": "refresh-1",
-        "token_type": "Bearer",
-        "expires_in": 3600,
-        "scopes": SCOPES.split(),
-        "saved_at": datetime.now(UTC).isoformat(),
-        "welcomed": True,
-    }
-    (isolated / "chatgpt.json").write_text(json.dumps(saved))
-    return lambda: json.loads((isolated / "chatgpt.json").read_text())
-
-
-@pytest.fixture
-def run(world, capsys):
-    def run(*argv: str) -> tuple[int, str, str]:
+def run(world, capsys, monkeypatch):
+    def run(*argv: str, stdin: object = None) -> tuple[int, str, str]:
+        if stdin is not None:
+            text = stdin if isinstance(stdin, str) else json.dumps(stdin)
+            monkeypatch.setattr(sys, "stdin", io.StringIO(text))
         code = main(list(argv), transport=httpx.MockTransport(world.handle))
         out, err = capsys.readouterr()
         return code, out, err
 
     return run
+
+
+@pytest.fixture
+def pages(run):
+    """Runs a read and then every next command it prints. Returns each call's output and every
+    block printed, as (path, first, last, total, text)."""
+
+    def pages(*argv: str) -> tuple[list[str], list[tuple]]:
+        outputs, blocks = [], []
+        while argv:
+            code, out, _ = run(*argv)
+            assert code == 0
+            outputs.append(out)
+            blocks += [(m[3], int(m[4]), int(m[5]), int(m[6]), m[7]) for m in BLOCK.finditer(out)]
+            nexts = [line for line in out.splitlines() if line.startswith("Next: ")]
+            argv = tuple(shlex.split(nexts[0].removeprefix("Next: "))[1:]) if nexts else ()
+            assert len(outputs) < 50
+        return outputs, blocks
+
+    return pages
+
+
+@pytest.fixture
+def skill(tmp_path, monkeypatch):
+    """The packaged skill, or a stand-in outside the repository while it is not written yet."""
+    if install.SKILL.is_file():
+        return install.SKILL.read_text(encoding="utf-8")
+    stand_in = tmp_path / "stand-in" / "SKILL.md"
+    stand_in.parent.mkdir()
+    stand_in.write_text("---\nname: gitdig\ndescription: stand-in\n---\nStand-in skill.\n")
+    monkeypatch.setattr(install, "SKILL", stand_in)
+    return stand_in.read_text()

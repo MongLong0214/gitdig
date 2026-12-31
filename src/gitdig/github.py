@@ -1,5 +1,6 @@
-"""Read public GitHub repositories: search, default-branch head, tree and file text."""
+"""Read public GitHub repositories: search, repository record, head, tree and file text."""
 
+import os
 import time
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -9,8 +10,6 @@ import httpx
 
 API = "https://api.github.com"
 RAW = "https://raw.githubusercontent.com"
-PATH_LIST_LIMIT = 30_000
-FILE_LIMIT = 60_000
 
 BINARY = set(
     ".png .jpg .jpeg .gif .bmp .ico .webp .tif .tiff .svg .psd .pdf .zip .gz .tgz .bz2 .xz .7z"
@@ -22,8 +21,16 @@ LOCK_FILES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.
 VENDORED = {"node_modules", "vendor", "vendored", "third_party", "third-party", "bower_components"}
 
 
-class GitHubError(Exception):
-    """Stops the run. The message says what happened and the one thing to do next."""
+class Problem(Exception):
+    """Stops the command. The message says what happened and the one thing to do next."""
+
+
+class GitHubError(Problem):
+    pass
+
+
+class Unreadable(Exception):
+    """One file could not be read as text. The others still can."""
 
 
 class GitHub:
@@ -57,7 +64,7 @@ class GitHub:
                 )
             raise GitHubError(
                 f"GitHub rate limit reached (resets at {at}). Set GITHUB_TOKEN for a higher limit, "
-                'e.g. GITHUB_TOKEN=$(gh auth token) gitdig "..."'
+                "e.g. export GITHUB_TOKEN=$(gh auth token)"
             )
         if response.status_code == 401 and self.token:
             raise GitHubError("GitHub rejected GITHUB_TOKEN (or GH_TOKEN). Fix or unset it.")
@@ -67,8 +74,21 @@ class GitHub:
         if response.status_code == 422:
             return []
         _ensure_ok(response)
-        # Private code must never reach the model, whatever the query or token allows.
+        # Private code must never reach the session, whatever the query or token allows.
         return [item for item in response.json()["items"] if item.get("private") is False]
+
+    def record(self, repo: str) -> dict:
+        """The repository record. Refuses a private repository, whatever the token allows."""
+        response = self._api(f"/repos/{repo}")
+        if response.status_code == 404:
+            raise GitHubError(f"GitHub has no public repository {repo}. Check the name.")
+        _ensure_ok(response)
+        record = response.json()
+        if record.get("private") is not False:
+            raise GitHubError(
+                f"{record.get('full_name') or repo} is private. gitdig reads only public repositories."
+            )
+        return record
 
     def head(self, repo: str, branch: str) -> str | None:
         response = self._api(
@@ -79,28 +99,30 @@ class GitHub:
         _ensure_ok(response)
         return response.text.strip()
 
-    def tree(self, repo: str, sha: str) -> list[str]:
-        """Paths of the readable files at this revision."""
-        response = self._api(f"/repos/{repo}/git/trees/{sha}", {"recursive": "1"})
-        if response.status_code in (404, 409):
-            return []
+    def tree(self, repo: str, revision: str) -> tuple[list[str], bool]:
+        """Paths of the readable files at this revision, and whether GitHub cut the list."""
+        response = self._api(f"/repos/{repo}/git/trees/{quote(revision)}", {"recursive": "1"})
+        if response.status_code in (404, 409, 422):
+            return [], False
         _ensure_ok(response)
-        tree = response.json()["tree"]
-        return [
-            entry["path"] for entry in tree if entry["type"] == "blob" and readable(entry["path"])
+        body = response.json()
+        paths = [
+            entry["path"]
+            for entry in body["tree"]
+            if entry["type"] == "blob" and readable(entry["path"])
         ]
+        return paths, bool(body.get("truncated"))
 
-    def file(self, repo: str, sha: str, path: str) -> tuple[str, bool] | None:
-        """The file text at this revision and whether it was cut, or None if missing or binary."""
-        response = self.http.get(f"{RAW}/{repo}/{sha}/{quote(path)}")
+    def file(self, repo: str, revision: str, path: str) -> str:
+        """The whole file text at this revision. Never sends the token."""
+        response = self.http.get(f"{RAW}/{repo}/{quote(revision)}/{quote(path)}")
         self._check(response)
         if response.status_code == 404:
-            return None
+            raise Unreadable(f"{path}: not found at {revision}")
         _ensure_ok(response)
         if b"\0" in response.content[:8000]:
-            return None
-        text = response.content.decode("utf-8", errors="replace")
-        return text[:FILE_LIMIT], len(text) > FILE_LIMIT
+            raise Unreadable(f"{path}: binary, not text")
+        return response.content.decode("utf-8", errors="replace")
 
 
 def _ensure_ok(response: httpx.Response) -> None:
@@ -121,12 +143,14 @@ def readable(path: str) -> bool:
     )
 
 
-def path_list(paths: list[str]) -> str:
-    """One path per line. When too long, the deepest directories collapse first into
-    "dir/ (N files)", so directories late in the list stay visible."""
+def path_list(paths: list[str], limit: int) -> str:
+    """One path per line. When longer than limit, the deepest directories collapse first into
+    "dir/ (N files)", so directories late in the list stay visible. Directories all the paths
+    share never collapse. The result can still be longer than limit."""
     entries = dict.fromkeys(paths, 1)
     depth = max((path.count("/") for path in paths), default=0)
-    while len(_render(entries)) > PATH_LIST_LIMIT and depth > 0:
+    shared = len(os.path.commonprefix([path.split("/")[:-1] for path in paths])) if paths else 0
+    while len(_render(entries)) > limit and depth > shared:
         collapsed: dict[str, int] = {}
         for path, count in entries.items():
             parts = path.rstrip("/").split("/")
