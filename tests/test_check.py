@@ -114,7 +114,8 @@ def test_an_unmet_must_have_beats_a_popular_repository(world, captions, run):
     assert out.splitlines()[0] == "Fits: acme/captions"
     assert (
         "Also read:\n  big/popular: Does not fit. Timestamps while speaking: No live timestamps."
-        in out
+        " (documentation says so)\n"
+        f"           https://github.com/big/popular/blob/{popular}/README.md?plain=1#L2-L2" in out
     )
 
 

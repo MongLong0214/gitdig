@@ -226,12 +226,20 @@ def _order(result: Result) -> tuple:
     return RANK[result.verdict], unmet, bool(result.answer["successor"].strip())
 
 
-def _deciding(result: Result) -> str:
+def _also(result: Result) -> list[str]:
+    """One line on a repository that is not the best, and the link that settles it if it has one."""
+    head = f"  {result.repo.name}: {result.verdict}. "
     decisive = {DOES_NOT_FIT: "unmet", NEEDS_CHECKING: "unknown"}.get(result.verdict)
     for check in result.checks:
         if check.status == decisive:
-            return f"{check.must_have}: {check.reason}"
-    return result.answer["gets"]
+            line = head + _claim(check)
+            return [line, f"           {check.link}"] if check.link else [line]
+    return [head + one_line(result.answer["gets"])]
+
+
+def _claim(check: Check) -> str:
+    source = " (documentation says so)" if check.documentation else ""
+    return f"{one_line(check.must_have)}: {one_line(check.reason)}{source}"
 
 
 def _render(results: list[Result]) -> str:
@@ -252,15 +260,12 @@ def _render(results: list[Result]) -> str:
         "Must-haves:",
     ]
     for check in best.checks:
-        source = " (documentation says so)" if check.documentation else ""
-        lines.append(
-            f"  {check.status:<8} {one_line(check.must_have)}: {one_line(check.reason)}{source}"
-        )
+        lines.append(f"  {check.status:<8} {_claim(check)}")
         if check.link:
             lines.append(f"           {check.link}")
     if others:
         lines += ["", "Also read:"]
-        lines += [f"  {r.repo.name}: {r.verdict}. {one_line(_deciding(r))}" for r in others]
+        lines += [line for result in others for line in _also(result)]
     return "\n".join(lines)
 
 

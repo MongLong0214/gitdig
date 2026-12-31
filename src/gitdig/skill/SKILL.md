@@ -82,7 +82,8 @@ If it reports a quote it could not find, copy that quote again from the file or 
 Give the printed verdict: every must-have with its status, reason and link, the catch, how to start,
 and the others you read. Lay it out to suit the conversation, but keep the statuses, the links and the
 note that something is only what the documentation says. Only the must-haves were checked against a
-quote; if you add anything else, say it was not checked.
+quote; if you add anything else, say it was not checked. Use only the links it printed, never one you
+put together yourself.
 
 When nothing fits, say what is in the way and offer one condition that could change. Do not relax it
 yourself.
