@@ -11,8 +11,10 @@ from gitdig.chatgpt import USAGE_URL, ChatGPT, ChatGPTError
 from gitdig.discover import clean, discover
 from gitdig.github import GitHub, GitHubError
 
-CONSENT = """gitdig answers with your ChatGPT plan. It sends your question and selected public code
+CONSENT = f"""gitdig answers with your ChatGPT plan. It sends your question and selected public code
 to OpenAI under that plan, and search terms to GitHub.
+OpenAI will ask you to allow gitdig to use the plan. That does not give gitdig access to your
+ChatGPT conversations, and you can remove it any time at {USAGE_URL}
 Press Enter to continue with ChatGPT in your browser, or Ctrl-C to cancel."""
 
 

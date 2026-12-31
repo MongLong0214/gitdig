@@ -39,6 +39,7 @@ def test_first_sign_in_continues_the_need(scenario, isolated, terminal, run, mon
     assert code == 0, err
     assert out.splitlines()[0] == "Fits: acme/captions"
     assert "OpenAI" in err and "GitHub" in err
+    assert "OpenAI will ask you to allow gitdig to use the plan" in err
     assert f"You're using your ChatGPT plan. Manage usage at {USAGE_URL}" in err
     asked = scenario.authorize
     record = saved(isolated)
