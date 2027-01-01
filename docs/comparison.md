@@ -34,4 +34,4 @@ A GitHub search takes a second. We did not time a person reading the results.
 
 ## What changed because of this
 
-The skill now says that a command line tool, a script or a demo page is not an app to install. The results above are from before that change.
+The skill now says that a command line tool, a script or a demo page is not an app to install. The results above are from before that change. Asked once more after it, Claude Code put SadTalker Desktop first and marked talkinghead as not an app to install.
