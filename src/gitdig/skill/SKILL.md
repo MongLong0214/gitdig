@@ -14,7 +14,11 @@ your quotes. Take candidates and evidence only from it: not from memory, web sea
 - **Nothing after the command:** show the fields below as a numbered list, in the person's language, then
   stop and wait. Run no command before they choose.
 - **A field or topic**, such as "Audio & Music" or "한글 서체": go to "Explore a field".
-- **Something they want done, a condition or a project:** go to step 1.
+- **A GitHub link or project name they use**, alone or with a reason such as "same job, less setup": go to
+  "Compare with what they use".
+- **A question about one project**, such as "does it work offline?": answer that first. Go to step 1 with
+  the question as the must-have and read only that project. Offer alternatives after the answer.
+- **Something they want done, or a condition:** go to step 1.
 
 Fields: Local AI, Agents & Automation, Developer Tools, Audio & Music, Image & Video, Data & Search, and
 "More". Under the list say that any other topic works too. "More" shows: Web & Design, Writing &
@@ -53,6 +57,46 @@ given so far, and compare up to three projects, the one already shown included.
 **When they go back,** show the earlier list again from this conversation, without searching. Conditions
 they have given stay: name them under the list, say it was not checked against any added since, and
 apply them to the next job they pick. A new `gitdig` request with its own topic or need starts clean.
+
+## Compare with what they use
+
+The project they use is the baseline, never a suggestion.
+
+1. Read it first, and the files that show what it does and what using it takes. If the link cannot be
+   read, pass on what gitdig said and ask for a corrected link or a sentence on what the tool does. Do
+   not guess from its name, and search nothing until they answer.
+2. The reason is theirs, in their words. Given a link alone, compare on the biggest catch in its source
+   that none of its own options solves, and say that you chose it.
+3. Search for its job as in step 2 below, and read up to three projects that do the same job. Look for
+   what each does better for the reason, what the person would lose, and what blocks moving: file
+   formats, settings, plugins, platform, license.
+4. Check the comparison:
+
+   ```sh
+   gitdig check <<'EOF'
+   {"current": {"name": "OWNER/NAME", "revision": "FULL REVISION FROM READ", "kind": "app",
+      "gets": "what they get today"},
+    "reason": "less setup",
+    "alternatives": [{"name": "OWNER/OTHER", "revision": "FULL REVISION FROM READ", "kind": "app",
+      "gets": "what the person gets", "start": "how to start, from its own docs", "better": "yes",
+      "gain": {"says": "one installer; today it takes Python and ffmpeg", "evidence": [
+        {"of": "alternative", "path": "README.md", "quote": "copied exactly"},
+        {"of": "current", "path": "docs/install.md", "quote": "copied exactly"}]},
+      "loss": {"says": "no batch mode", "evidence": [
+        {"of": "current", "path": "src/batch.py", "quote": "copied exactly"}]},
+      "blocker": {"says": "none found", "evidence": []}}]}
+   EOF
+   ```
+
+   - `better` is your advice for this reason, because the headline repeats it. `yes`: the source shows a
+     gain worth the loss and the move. `no`: the source shows there is none, or that an option of the tool
+     they use already gives it. `unknown`: the source does not settle it.
+   - `gain` says what decides that, also when the answer is `no`. Quote both projects where you can.
+   - A feature that is missing has no line to quote. Quote where the other project has it.
+
+5. Lead with the printed headline. For each alternative give the gain, loss and blocker with their links,
+   and keep "not confirmed in the source". When it says to keep their tool, say so plainly. When it says
+   there is not enough evidence, say what is missing; that is not a reason to stay.
 
 ## 1. Settle the need
 

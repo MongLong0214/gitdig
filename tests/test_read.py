@@ -56,7 +56,7 @@ def test_search_takes_one_to_five_queries(world, run):
 def test_read_prints_the_record_readme_and_file_list(world, captions, run):
     world.renamed["acme/old-captions"] = "acme/captions"
 
-    code, out, err = run("read", "https://github.com/acme/old-captions")
+    code, out, err = run("read", "https://github.com/acme/old-captions?tab=readme-ov-file#usage")
 
     assert code == 0
     assert NOTE in out.splitlines()[0]

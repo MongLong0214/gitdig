@@ -475,6 +475,286 @@ def test_a_korean_topic_is_printed_unchanged(world, run):
     assert err == ""
 
 
+def quoted(of: str, path: str, quote: str) -> dict:
+    return {"of": of, "path": path, "quote": quote}
+
+
+def says(text: str, *evidence: dict) -> dict:
+    return {"says": text, "evidence": list(evidence)}
+
+
+def alternative(name: str, sha: str, better: str, gain: dict, **claims: dict) -> dict:
+    return {
+        "name": name,
+        "revision": sha,
+        "kind": "app",
+        "gets": "Captions word by word.",
+        "start": "Run instant --live",
+        "better": better,
+        "gain": gain,
+        "loss": claims.get("loss", says("No speaker names.")),
+        "blocker": claims.get("blocker", says("Needs a GPU.")),
+    }
+
+
+def comparison(captions: str, *alternatives: dict) -> dict:
+    return {
+        "current": {
+            "name": "acme/captions",
+            "revision": captions,
+            "kind": "app",
+            "gets": "Live captions in the terminal.",
+        },
+        "reason": "Captions arrive a sentence late.",
+        "alternatives": list(alternatives),
+    }
+
+
+@pytest.fixture
+def rivals(world) -> tuple[str, str]:
+    instant = world.add_repo(
+        "acme/instant",
+        {
+            "src/live.py": "def live(audio):\n    for word in listen(audio):\n        print(word, flush=True)\n",
+            "README.md": "# instant\nShows each word as it is heard.\nNo speaker names yet.\nNeeds a GPU.\n",
+        },
+    )
+    batch = world.add_repo(
+        "acme/batch", {"README.md": "# batch\nTranscribes a whole file after recording.\n"}
+    )
+    return instant, batch
+
+
+def better(instant: str) -> dict:
+    return alternative(
+        "acme/instant",
+        instant,
+        "yes",
+        says(
+            "Prints each word as it is heard, not each segment.",
+            quoted(
+                "alternative",
+                "src/live.py",
+                "for word in listen(audio):\n    print(word, flush=True)",
+            ),
+            quoted(
+                "current", "src/stream.py", "for segment in transcribe(audio, timestamps=True):"
+            ),
+        ),
+        loss=says("No speaker names.", quoted("alternative", "README.md", "No speaker names yet.")),
+        blocker=says("Needs a GPU.", quoted("alternative", "README.md", "Needs a GPU.")),
+    )
+
+
+def not_better(batch: str) -> dict:
+    return alternative(
+        "acme/batch",
+        batch,
+        "no",
+        says(
+            "Only after the recording ends.",
+            quoted("alternative", "README.md", "Transcribes a whole file after recording."),
+            quoted(
+                "current", "src/stream.py", "for segment in transcribe(audio, timestamps=True):"
+            ),
+        ),
+    )
+
+
+def test_a_better_alternative_quoted_on_both_sides_gets_exact_links(world, captions, rivals, run):
+    instant, _ = rivals
+
+    code, out, err = run("check", stdin=comparison(captions, better(instant)))
+
+    assert code == 0
+    assert out == (
+        "Better for this than acme/captions: acme/instant\n"
+        "Reason: Captions arrive a sentence late.\n"
+        "You use: acme/captions (app): Live captions in the terminal.\n"
+        "\n"
+        "acme/instant (app): Better. Captions word by word.\n"
+        "https://github.com/acme/instant\n"
+        "Gain: Prints each word as it is heard, not each segment.\n"
+        f"  https://github.com/acme/instant/blob/{instant}/src/live.py#L2-L3\n"
+        f"  https://github.com/acme/captions/blob/{captions}/src/stream.py#L4-L4\n"
+        "Loss: No speaker names.\n"
+        f"  https://github.com/acme/instant/blob/{instant}/README.md?plain=1#L3-L3"
+        " (documentation says so)\n"
+        "Blocker: Needs a GPU.\n"
+        f"  https://github.com/acme/instant/blob/{instant}/README.md?plain=1#L4-L4"
+        " (documentation says so)\n"
+        "Start: Run instant --live\n"
+    )
+    assert err == ""
+    assert not world.sent("api.github.com")
+
+
+def test_when_every_alternative_is_not_better_keep_the_current_tool(world, captions, rivals, run):
+    instant, batch = rivals
+    words = alternative(
+        "acme/instant",
+        instant,
+        "no",
+        says(
+            "Words, but without timestamps.",
+            quoted("alternative", "src/live.py", "print(word, flush=True)"),
+            quoted("current", "src/stream.py", "print(segment.start, segment.text)"),
+        ),
+    )
+
+    code, out, err = run("check", stdin=comparison(captions, not_better(batch), words))
+
+    assert code == 0
+    assert out.splitlines()[0] == "Keep acme/captions: nothing gitdig read is better for this."
+    assert "acme/batch (app): Not better. " in out
+    assert "acme/instant (app): Not better. " in out
+    assert err == ""
+    fetched = sorted(r.url.path.lstrip("/") for r in world.sent("raw.githubusercontent.com"))
+    assert fetched == sorted(
+        [
+            f"acme/captions/{captions}/src/stream.py",
+            f"acme/batch/{batch}/README.md",
+            f"acme/instant/{instant}/src/live.py",
+        ]
+    )
+
+
+def test_the_tool_in_use_can_settle_no_but_never_yes(world, captions, rivals, run):
+    instant, _ = rivals
+    gain = says(
+        "Captions already print each segment.",
+        quoted("current", "src/stream.py", "print(segment.start, segment.text)"),
+    )
+
+    _, out, _ = run(
+        "check", stdin=comparison(captions, alternative("acme/instant", instant, "no", gain))
+    )
+    assert out.splitlines()[0].startswith("Keep acme/captions: ")
+    assert "\nWhy: Captions already print each segment.\n" in out
+
+    _, out, _ = run(
+        "check", stdin=comparison(captions, alternative("acme/instant", instant, "yes", gain))
+    )
+    assert out.splitlines()[0] == "Not enough evidence to switch from acme/captions."
+
+
+def test_an_invented_gain_quote_leaves_the_switch_unsettled(world, captions, rivals, run):
+    instant, _ = rivals
+    session = better(instant)
+    session["gain"]["evidence"][0]["quote"] = "for word in hear(audio):"
+
+    code, out, err = run("check", stdin=comparison(captions, session))
+
+    assert code == 0
+    assert out.splitlines()[0] == "Not enough evidence to switch from acme/captions."
+    assert "acme/instant (app): Needs checking. Captions word by word.\n" in out
+    assert (
+        "Gain: Prints each word as it is heard, not each segment. (not confirmed in the source)\n"
+        f"  https://github.com/acme/captions/blob/{captions}/src/stream.py#L4-L4\n"
+        "Loss: " in out
+    )
+    assert "src/live.py" not in out
+    assert err == (
+        "acme/instant, gain of acme/instant (Prints each word as it is heard, not each segment.): "
+        "quote not found in src/live.py, so the gain is not confirmed. Copy it again from "
+        f"gitdig read acme/instant@{instant} src/live.py\n"
+    )
+
+
+def test_an_unconfirmed_loss_stays_visible_and_does_not_decide(world, captions, rivals, run):
+    instant, _ = rivals
+    session = better(instant)
+    session["gain"]["evidence"].pop()
+    session["loss"] = says(
+        "Drops timestamps.", quoted("current", "src/stream.py", "print(segment.start, segment.end)")
+    )
+
+    code, out, err = run("check", stdin=comparison(captions, session))
+
+    assert code == 0
+    assert out.splitlines()[0] == "Better for this than acme/captions: acme/instant"
+    assert out.splitlines()[6:10] == [
+        "Gain: Prints each word as it is heard, not each segment.",
+        f"  https://github.com/acme/instant/blob/{instant}/src/live.py#L2-L3",
+        "  Not shown in the source of acme/captions: how it compares.",
+        "Loss: Drops timestamps. (not confirmed in the source)",
+    ]
+    assert err == (
+        "acme/captions, loss of acme/instant (Drops timestamps.): quote not found in src/stream.py, "
+        "so the loss is not confirmed. Copy it again from "
+        f"gitdig read acme/captions@{captions} src/stream.py\n"
+    )
+
+
+def test_not_better_beside_needs_checking_is_not_keep(world, captions, rivals, run):
+    instant, batch = rivals
+    unsure = better(instant)
+    unsure["better"] = "unknown"
+
+    code, out, _ = run("check", stdin=comparison(captions, not_better(batch), unsure))
+
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[0] == "Not enough evidence to switch from acme/captions."
+    heads = [line for line in lines if line.startswith(("acme/instant (", "acme/batch ("))]
+    assert heads == [
+        "acme/instant (app): Needs checking. Captions word by word.",
+        "acme/batch (app): Not better. Captions word by word.",
+    ]
+
+
+def _alt(session: dict, index: int) -> dict:
+    return session["alternatives"][index]
+
+
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        (
+            lambda v: _alt(v, 0).update(name="ACME/Captions"),
+            'alternatives[0].name is "ACME/Captions"; expected a different project from current.',
+        ),
+        (
+            lambda v: _alt(v, 1).update(name="Acme/Instant"),
+            'alternatives[1].name is "Acme/Instant"; expected a different project from '
+            "alternatives[0].",
+        ),
+        (
+            lambda v: _alt(v, 0).update(better="maybe"),
+            'alternatives[0].better is "maybe"; expected "yes", "no" or "unknown".',
+        ),
+        (
+            lambda v: _alt(v, 0)["gain"]["evidence"].append(
+                quoted("alternative", "README.md", "# instant")
+            ),
+            "alternatives[0].gain.evidence is [{",
+        ),
+        (
+            lambda v: _alt(v, 1)["gain"]["evidence"][0].update(of="mine"),
+            'alternatives[1].gain.evidence[0].of is "mine"; expected "current" or "alternative".',
+        ),
+        (
+            lambda v: v.update(alternatives=v["alternatives"] * 2),
+            "expected a list of one to three alternatives.",
+        ),
+    ],
+)
+def test_a_bad_comparison_is_refused_naming_its_field(
+    change, refusal, world, captions, rivals, run
+):
+    instant, batch = rivals
+    session = comparison(captions, better(instant), not_better(batch))
+    change(session)
+
+    code, out, err = run("check", stdin=session)
+
+    assert code == 1
+    assert out == ""
+    assert err.startswith("gitdig check refused the input: ")
+    assert refusal in err
+    assert not world.requests
+
+
 def test_escape_characters_from_the_session_are_stripped(world, captions, run):
     session = fits(captions)
     session["gets"] = "Captions \x1b]8;;https://evil\x07here‮\x9b31m"
