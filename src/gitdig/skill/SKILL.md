@@ -270,7 +270,8 @@ new question if they ask.
 **What changed?** Run `gitdig news`. It refreshes every followed question and prints:
 
 - **Changes** it confirmed itself, such as a feature that is now in a release. Show what was in the way,
-  what the release has now with its link, and what they can do.
+  what the release has now with its link, and what they can do. The date is when gitdig noticed, not when
+  it was released.
 - **To judge:** new repositories, and projects whose quoted line is gone. Read the likely ones as in step 3,
   up to three for each question, and give `gitdig follow` the same question again with your judgement and
   the ones you left out in `skipped`. Tell them only about those that now fit or no longer fit.

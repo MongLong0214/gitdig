@@ -385,7 +385,9 @@ def _examine(github: GitHub, record: dict, project: dict, ask: Callable, started
             claim.update(status="met", link=link, reason=f"{claim['reason']} Released in {tag}.")
         project["verdict"] = verdict.decide([_check(claim) for claim in project["claims"]])
         links = [link for _, link in released]
-        record["changes"].append(_change(project, was, f"released in {tag}", started, links))
+        record["changes"].append(
+            _change(project, was, f"now in release {tag}, noticed", started, links)
+        )
     if gone:
         project["again"] = "; ".join(gone)
     project["release" if tag is not None else "revision"] = at
@@ -429,7 +431,7 @@ def _report(records: list, failed: dict, since: str, offline: bool) -> tuple[str
         for record, change in pairs:
             lines.append(
                 f"    Question {_label(record)}: {one_line(change['was'])} -> "
-                f"{one_line(change['now'])} ({one_line(change['because'])}, {change['date']})"
+                f"{one_line(change['now'])} ({one_line(change['because'])} {change['date']})"
             )
             lines += [f"      {link}" for link in change["links"]]
         changes = [id(change) for _, change in pairs]

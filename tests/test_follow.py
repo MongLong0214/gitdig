@@ -34,7 +34,7 @@ NOTE = (
 CHANGES = "Changes (unread until gitdig news --seen):\n"
 RELEASED = (
     f"{CHANGES}  acme/captions\n"
-    f"    {ONE}: Not released yet -> Fits (released in v1.9.0, 2026-12-31)\n"
+    f"    {ONE}: Not released yet -> Fits (now in release v1.9.0, noticed 2026-12-31)\n"
     "      https://github.com/acme/captions/blob/v1.9.0/src/stream.py#L5-L5\n"
 )
 
@@ -378,7 +378,7 @@ def test_an_update_to_fits_is_an_unread_change_and_repeating_it_is_not(world, sh
     sha = shas["acme/instant"]
     assert run("news")[1] == (
         f"{CHANGES}  acme/instant\n"
-        f"    {ONE}: Needs checking -> Fits (judged, 2026-12-31)\n"
+        f"    {ONE}: Needs checking -> Fits (judged 2026-12-31)\n"
         f"      https://github.com/acme/instant/blob/{sha}/src/live.py#L2-L2\n"
         f"      https://github.com/acme/instant/blob/{sha}/README.md?plain=1#L2-L2\n"
         "Nothing else changed since 2026-12-30.\n"
@@ -429,7 +429,7 @@ def test_a_failed_request_keeps_the_old_date_and_what_was_found_and_a_retry_find
         f"Not fully checked:\n  {ONE}: not fully checked: {why}. What was found is kept; run "
         "gitdig news again later for the rest.\n"
     )
-    assert ("released in v1.9.0" in out) == (failing == "search")
+    assert ("now in release v1.9.0" in out) == (failing == "search")
     assert ("acme/live" in out) == (failing == "release")
     assert "Nothing" not in out
     assert stored(isolated)["refreshed"] == "2026-12-30T09:00:00Z"
@@ -439,7 +439,7 @@ def test_a_failed_request_keeps_the_old_date_and_what_was_found_and_a_retry_find
     code, out, _ = run("news")
 
     assert code == 0
-    assert f"    {ONE}: Not released yet -> Fits (released in v1.9.0, " in out
+    assert f"    {ONE}: Not released yet -> Fits (now in release v1.9.0, noticed " in out
     assert "      https://github.com/acme/captions/blob/v1.9.0/src/stream.py#L5-L5\n" in out
     assert "  acme/live, last push 2026-11-02\n" in out
     assert f"    {ONE}: new repository\n" in out
@@ -490,14 +490,14 @@ def test_unread_changes_survive_refreshes_until_seen_marks_the_ones_printed(
     )
     assert "acme/instant: Fits -> Does not fit" in run("follow", stdin=question(instant(shas)))[1]
     first = run("news")[1]
-    assert first.count("(judged, 2026-12-31)") == 2
+    assert first.count("(judged 2026-12-31)") == 2
     assert run("news")[1] == first.replace("since 2026-12-30", "since 2026-12-31")
 
     run("follow", stdin=question(instant(shas, fits=True)))  # Arrives after the last print.
 
     assert run("news", "--seen") == (0, "Marked 2 changes as read.\n", "")
     out = run("news")[1]
-    assert out.count("(judged, 2026-12-31)") == 1
+    assert out.count("(judged 2026-12-31)") == 1
     assert "Not judged" not in out and "Fits -> Does not fit" not in out
     assert "Does not fit -> Fits (judged" in out
     assert run("news", "--seen")[1] == "Marked 1 change as read.\n"
@@ -533,7 +533,7 @@ def test_offline_prints_what_is_kept_with_no_network(world, shas, run, clock, mo
         "     Queries: captions | live\n"
         "     Last complete refresh: 2026-12-31\n"
         f"{CHANGES}  acme/instant\n"
-        f"    {ONE}: Not judged -> Fits (judged, 2026-12-31)\n"
+        f"    {ONE}: Not judged -> Fits (judged 2026-12-31)\n"
         f"      https://github.com/acme/instant/blob/{sha}/src/live.py#L2-L2\n"
         f"      https://github.com/acme/instant/blob/{sha}/README.md?plain=1#L2-L2\n"
         f"{NOTE}{TO_JUDGE}  acme/live, last push 2026-11-02\n"
@@ -702,7 +702,7 @@ def test_no_token_is_sent_to_github_com_or_for_files(world, shas, run, clock, mo
     code, out, _ = run("news")
 
     assert code == 0
-    assert "released in v1.9.0" in out
+    assert "now in release v1.9.0" in out
     hosts = {request.url.host for request in world.requests}
     assert hosts == {"api.github.com", "github.com", "raw.githubusercontent.com"}
     for request in world.requests:
