@@ -63,8 +63,9 @@ class GitHub:
                     f"GitHub rate limit reached (resets at {at}). Try again after that."
                 )
             raise GitHubError(
-                f"GitHub rate limit reached (resets at {at}). Set GITHUB_TOKEN for a higher limit, "
-                "e.g. export GITHUB_TOKEN=$(gh auth token)"
+                f"GitHub rate limit reached (resets at {at}). Try again after that. "
+                "For a higher limit, the person can choose to start the session with GITHUB_TOKEN set; "
+                "a session must not take a token by itself."
             )
         if response.status_code == 401 and self.token:
             raise GitHubError("GitHub rejected GITHUB_TOKEN (or GH_TOKEN). Fix or unset it.")

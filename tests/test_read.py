@@ -298,6 +298,8 @@ def test_rate_limit_says_when_and_what_to_do(world, run):
     assert code == 1
     assert out == ""
     assert "GitHub rate limit reached (resets at" in err
+    # A session ran the token command an earlier message offered, without asking the person.
+    assert "gh auth token" not in err
     assert "GITHUB_TOKEN" in err
 
 
