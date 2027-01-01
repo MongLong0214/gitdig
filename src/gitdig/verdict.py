@@ -70,6 +70,11 @@ def check(github: GitHub, data: object, say: Say) -> str:
         return explore(github, data, say)[0]
     if isinstance(data, dict) and "current" in data:
         return _compare(github, data, say)
+    return judged(github, data, say)[0]
+
+
+def judged(github: GitHub, data: object, say: Say) -> tuple[str, list[Result]]:
+    """The printed result of a must-haves verdict and each project's result, best first."""
     must_haves, answers, named = parse(data)
     # This computer is read only when asked for, and only after the input is accepted.
     facts = device.facts() if named == "this" else dict.fromkeys(DEVICE) | (named or {})
@@ -82,7 +87,7 @@ def check(github: GitHub, data: object, say: Say) -> str:
         result.requires = _runs(repo, answer["requires"], facts, named == "this", say)
         results.append(result)
     results.sort(key=_order)
-    return _render(results, _header(facts, named == "this") if named else None)
+    return _render(results, _header(facts, named == "this") if named else None), results
 
 
 def _fetch(github: GitHub, name: str, sha: str, paths: list[str], release: str = "") -> Repo:
@@ -143,10 +148,8 @@ CHECK = {
     "path": ANY_TEXT,
     "quote": ANY_TEXT,
 }
-EXPLORATION = {
-    "topic": SAYS,
-    "jobs": (lambda v: isinstance(v, list) and 1 <= len(v) <= 5, "a list of one to five jobs"),
-}
+EXPLORATION = {"topic": SAYS, "jobs": None}
+FEWEST = ("zero", "one")
 JOB = {
     "job": SAYS,
     **{key: REPOSITORY[key] for key in ("name", "revision", "kind", "gets", "catch")},
@@ -227,9 +230,9 @@ SYSTEM_NEEDS = {
 }
 
 
-def parse(data: object) -> tuple[list[str], list[dict], dict | str | None]:
+def parse(data: object, least: int = 1) -> tuple[list[str], list[dict], dict | str | None]:
     """The session's verdict and the device it is for, "this" computer or the facts given, or a
-    Problem naming the exact field and what was expected."""
+    Problem naming the exact field and what was expected. least is the fewest repositories."""
     named = None
     if isinstance(data, dict) and "device" in data:
         named = _device(data["device"])
@@ -242,8 +245,8 @@ def parse(data: object) -> tuple[list[str], list[dict], dict | str | None]:
         if not _text(must_have):
             raise _refuse(f"must_haves[{index}]", must_have, SAYS[1])
     answers = data["repositories"]
-    if not isinstance(answers, list) or not 1 <= len(answers) <= 3:
-        raise _refuse("repositories", answers, "a list of one to three repositories")
+    if not isinstance(answers, list) or not least <= len(answers) <= 3:
+        raise _refuse("repositories", answers, f"a list of {FEWEST[least]} to three repositories")
     parsed = []
     for index, answer in enumerate(answers):
         where = f"repositories[{index}]"
@@ -298,9 +301,13 @@ def _requires(requires: list, where: str) -> None:
             _fields(needs, f"{at}.needs", SYSTEM_NEEDS, optional=tuple(SYSTEM_NEEDS))
 
 
-def parse_exploration(data: object) -> tuple[str, list[dict]]:
+def parse_exploration(data: object, least: int = 1) -> tuple[str, list[dict]]:
     """A topic and its jobs, each job and each project used once, or a Problem like parse's."""
-    data = _fields(data, "the input", EXPLORATION)
+    rule = (
+        lambda v: isinstance(v, list) and least <= len(v) <= 5,
+        f"a list of {FEWEST[least]} to five jobs",
+    )
+    data = _fields(data, "the input", EXPLORATION | {"jobs": rule})
     jobs: dict[str, int] = {}
     names: dict[str, int] = {}
     for index, job in enumerate(data["jobs"]):
@@ -408,18 +415,18 @@ def _judge(repo: Repo, answer: dict, must_haves: list[str], say: Say) -> Result:
             status, reason = UNRELEASED, f"{reason} {_not_in(repo)}"
             say(f"{which}: {_unreleased(repo, path, 'it is unreleased')}")
         checks.append(Check(must_have, status, reason, link, documentation))
+    return Result(repo, answer, checks, decide(checks))
+
+
+def decide(checks: list[Check]) -> str:
     statuses = {check.status for check in checks}
     if "unmet" in statuses:
-        verdict = DOES_NOT_FIT
-    elif "unknown" in statuses:
-        verdict = NEEDS_CHECKING
-    elif UNRELEASED in statuses:
-        verdict = NOT_RELEASED
-    elif all(check.documentation for check in checks):
-        verdict = DOCUMENTED
-    else:
-        verdict = FITS
-    return Result(repo, answer, checks, verdict)
+        return DOES_NOT_FIT
+    if "unknown" in statuses:
+        return NEEDS_CHECKING
+    if UNRELEASED in statuses:
+        return NOT_RELEASED
+    return DOCUMENTED if all(check.documentation for check in checks) else FITS
 
 
 def _find(repo: Repo | None, path: str, excerpt: str) -> tuple[int, int] | None:
@@ -686,14 +693,15 @@ def _render(results: list[Result], header: str | None = None) -> str:
 # A field the person explores
 
 
-def explore(github: GitHub, data: object, say: Say) -> tuple[str, int]:
-    """The topic, then each job whose quote is found, numbered in the given order; and how many
-    were found."""
+def explore(github: GitHub, data: object, say: Say) -> tuple[str, list[str | None]]:
+    """The topic, then each job whose quote is found, numbered in the given order; and each job's
+    link, None when its quote was not found."""
     topic, jobs = parse_exploration(data)
-    lines, unconfirmed, number = [one_line(topic)], [], 0
+    lines, unconfirmed, number, links = [one_line(topic)], [], 0, []
     for job in jobs:
         repo = _fetch(github, job["name"], job["revision"], [job["path"]])
         link, documentation = _cite(repo, job["path"], job["quote"])
+        links.append(link)
         if not link:
             unconfirmed.append(f"  {one_line(job['job'])}: {repo.name}")
             why = _why(repo, job["path"], "it is not recommended")
@@ -712,7 +720,7 @@ def explore(github: GitHub, data: object, say: Say) -> tuple[str, int]:
         lines += ["", "No project was confirmed in the source."]
     if unconfirmed:
         lines += ["", "Not confirmed in the source, so not recommended:", *unconfirmed]
-    return "\n".join(lines), number
+    return "\n".join(lines), links
 
 
 # A tool the person uses, compared with alternatives

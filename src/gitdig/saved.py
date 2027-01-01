@@ -40,8 +40,8 @@ def save(github: GitHub, name: str, data: object, say: Say) -> str:
     reduced, project, why = _reduce(_name(name), data)
     name = project["name"]
     if "topic" in reduced:
-        report, confirmed = verdict.explore(github, reduced, say)
-        if not confirmed:
+        report, links = verdict.explore(github, reduced, say)
+        if not any(links):
             raise Problem(f"{name} was not saved: its quote was not found in the source.")
     else:
         report = verdict.check(github, reduced, say)
@@ -247,16 +247,23 @@ def _path(kind: str, name: str) -> Path:
     return _folder(kind) / _file_name(name)
 
 
-def _load(path: Path) -> dict | None:
-    """The project in this file, None when there is none, or Damaged saying why it is not one."""
+def _json(path: Path) -> object:
+    """The JSON in this file, None when there is no file, or Damaged saying why it is not JSON."""
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except OSError as error:
         raise Damaged(f"it could not be read ({error.strerror})") from None
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise Damaged("it is not JSON") from None
+
+
+def _load(path: Path) -> dict | None:
+    """The project in this file, None when there is none, or Damaged saying why it is not one."""
+    record = _json(path)
+    if record is None:
+        return None
     name = record.get("name") if isinstance(record, dict) else None
     found = record.get("entries") if isinstance(record, dict) else None
     if not (
@@ -287,8 +294,9 @@ def _kept(path: Path, doing: str) -> dict | None:
         ) from None
 
 
-def _write(path: Path, record: dict) -> None:
-    """Through a temporary file in the same folder and os.replace, so no one reads half a file."""
+def _write(path: Path, record: dict, new: bool = False) -> None:
+    """Through a temporary file in the same folder and os.replace, so no one reads half a file.
+    A new file never replaces one already there: FileExistsError then."""
     text = json.dumps(record, ensure_ascii=False, indent=2) + "\n"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -298,11 +306,17 @@ def _write(path: Path, record: dict) -> None:
                 out.write(text)
                 out.flush()
                 os.fsync(out.fileno())
-            os.replace(temporary, path)
+            if new:
+                os.link(temporary, path)
+                os.unlink(temporary)
+            else:
+                os.replace(temporary, path)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(temporary)
             raise
+    except FileExistsError:
+        raise
     except OSError as error:
         raise _unwritable(path.parent, error) from None
 
