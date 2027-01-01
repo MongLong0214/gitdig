@@ -182,6 +182,33 @@ gitdig read OWNER/NAME@RELEASE src/stream.py --find 'timestamps'
 If the release has it, quote it from there and check again. If not, leave it, and tell the person it is
 not released yet. Never call it available.
 
+### Will it run on their computer?
+
+Add this to the same check when they ask whether it runs, name a device, or a project you read publishes
+a requirement that could stop them, such as an NVIDIA GPU, one system or a lot of memory. Otherwise leave
+it out.
+
+```json
+{"device": "this", "must_haves": ["..."], "repositories": [{"...": "...",
+  "requires": [
+    {"what": "os", "needs": {"macos": "13", "windows": "10"}, "path": "README.md", "quote": "copied exactly"},
+    {"what": "memory", "needs": 16, "path": "README.md", "quote": "copied exactly"}]}]}
+```
+
+- `device`: `"this"` for the computer you run on; gitdig reads its system, chip, memory and GPU by itself,
+  so do not look them up. When they name another one, give everything they said and nothing
+  else, for example `{"os": "windows", "version": "10", "memory_gb": 8}`.
+- `what` and `needs`: `os` (each supported system with its minimum version, or `""`), `chip`
+  (`["arm64", "x86_64"]`), `memory` (GB), `gpu` (`["nvidia"]`) or `other` (one line of text).
+- Before you call something not stated, read the install and requirements pages in the file list, such as
+  `docs/install.md`. They often say what the README does not.
+- List only what the project states, each with its quote. Do not fill in what it leaves out.
+
+A conflict does not remove a project: say what conflicts and let the person decide. Say what matches, what
+conflicts and what is unknown. When the project does not state something, the answer is that it is not
+stated, never that it will probably run. This compares published requirements: do not say how fast or
+smooth it will be.
+
 ## 5. Answer
 
 Give the printed verdict: every must-have with its status, reason and link, the catch, how to start,

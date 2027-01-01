@@ -36,7 +36,8 @@ class World:
     def add_repo(
         self, name: str, files: dict[str, str | bytes], release: dict | None = None, **item
     ) -> str:
-        """release: {"tag": ..., "date": "YYYY-MM-DD", "files": {...}}, the files at that tag."""
+        """release: {"tag": ..., "date": "YYYY-MM-DD", "files": {...}}, the files at that tag,
+        and optionally "assets": [...], the names of the files attached to the release."""
         sha = hashlib.sha1(name.encode()).hexdigest()
         item = {
             "full_name": name,
@@ -93,7 +94,9 @@ class World:
             if not release:
                 return httpx.Response(404, json={"message": "Not Found"})
             published = f"{release['date']}T12:00:00Z"
-            return httpx.Response(200, json={"tag_name": release["tag"], "published_at": published})
+            assets = [{"name": name} for name in release.get("assets", [])]
+            body = {"tag_name": release["tag"], "published_at": published, "assets": assets}
+            return httpx.Response(200, json=body)
         if parts[6] != repo["sha"]:
             return httpx.Response(404)
         tree = [{"path": p, "type": "blob"} for p in repo["files"]]

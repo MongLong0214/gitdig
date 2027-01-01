@@ -1086,3 +1086,15 @@ def test_escape_characters_from_the_session_are_stripped(world, captions, run):
     for char in ("\x1b", "\x07", "‮", "\x9b"):
         assert char not in out + err
     assert "Captions ]8;;https://evilhere31m" in out
+
+
+def test_the_only_must_have_is_never_offered_for_dropping(world, captions, run):
+    session = verdict(
+        answer("acme/captions", captions, claim(1, "unmet", "README.md", "# captions", "No."))
+    )
+    session["must_haves"] = NEEDS[:1]
+
+    _, out, _ = run("check", stdin=session)
+
+    assert out.startswith("Nothing gitdig read fits.")
+    assert "Fits without" not in out
