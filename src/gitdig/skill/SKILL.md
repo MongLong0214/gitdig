@@ -262,6 +262,8 @@ gitdig follow <<'EOF'
 EOF
 ```
 
+Leave `queries` out when the question is only about the project they named.
+
 Show the exact question and conditions it follows. A later change of condition does not edit it; follow the
 new question if they ask.
 

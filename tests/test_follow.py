@@ -593,12 +593,12 @@ def _without(key: str):
             'a "topic".',
         ),
         (_without("queries"), "queries is missing."),
-        (lambda d: d.update(queries=[]), "queries is []; expected a list of one to five search "),
+        (lambda d: d.update(queries=[]), "queries is missing. With no project judged yet, "),
         (
             lambda d: d.update(queries=["a"] * 6),
             'queries is ["a", "a", "a", "a", "a", "a"]; expected',
         ),
-        (lambda d: d.update(queries=[" "]), 'queries is [" "]; expected a list of one to five'),
+        (lambda d: d.update(queries=[" "]), 'queries is [" "]; expected a list of up to five'),
         (
             lambda d: d.update(skipped=["nope"]),
             'skipped is ["nope"]; expected a list of OWNER/NAME.',
@@ -781,3 +781,15 @@ def test_a_renamed_repository_still_has_its_latest_release(world, shas, run):
     assert code == 0
     assert "Not fully checked" not in out
     assert "changed since 2026-12-30." in out
+
+
+def test_a_question_about_one_project_needs_no_queries(world, shas, run, isolated):
+    alone = {"must_haves": NEEDS, "repositories": [captions(shas)]}
+    code, _, _ = run("follow", stdin=alone)
+    assert code == 0
+    assert not world.sent("api.github.com", "/search")
+
+    # An update without queries keeps the ones an earlier one gave.
+    run("follow", stdin=question(captions(shas)))
+    run("follow", stdin=alone)
+    assert stored(isolated)["queries"] == ["live captions"]

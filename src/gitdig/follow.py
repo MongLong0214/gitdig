@@ -99,7 +99,7 @@ def follow(github: GitHub, data: object, say: Say) -> str:
     state = "Updated" if record["followed"] else "Following"
     again = " again" if found and not record["followed"] else ""
     record |= {
-        "queries": queries,
+        "queries": queries or record.get("queries", []),
         "followed": True,
         "seen": sorted(set(record.get("seen", [])) | seen | names),
         "waiting": [w for w in record.get("waiting", []) if w["name"].lower() not in seen | names],
@@ -203,15 +203,18 @@ def _split(data: object) -> tuple[dict, list[str], set[str]]:
             verdict.parse_exploration(rest, least=0)
         else:
             verdict.parse(rest, least=0)
-        if "queries" not in data:
-            raise Problem("gitdig check refused the input: queries is missing.")
-        queries, skipped = data["queries"], data.get("skipped", [])
+        queries, skipped = data.get("queries", []), data.get("skipped", [])
         if not (
             isinstance(queries, list)
-            and 1 <= len(queries) <= 5
+            and len(queries) <= 5
             and all(isinstance(query, str) and one_line(query) for query in queries)
         ):
-            raise verdict._refuse("queries", queries, "a list of one to five search queries")
+            raise verdict._refuse("queries", queries, "a list of up to five search queries")
+        if not (queries or rest.get("repositories") or rest.get("jobs")):
+            raise Problem(
+                "gitdig check refused the input: queries is missing. With no project judged yet, "
+                "one to five search queries are what there is to follow."
+            )
         names = isinstance(skipped, list) and all(isinstance(n, str) for n in skipped)
         if not (names and all(NAME.fullmatch(name) for name in skipped)):
             raise verdict._refuse("skipped", skipped, "a list of OWNER/NAME")
@@ -492,7 +495,7 @@ def _question(record: dict) -> str:
     return "\n".join(
         [
             f"  {record['number']}. {_text(record)}",
-            f"     Queries: {' | '.join(one_line(query) for query in record['queries'])}",
+            f"     Queries: {' | '.join(map(one_line, record['queries'])) or 'none'}",
             f"     Last complete refresh: {record['refreshed'][:10]}",
         ]
     )
