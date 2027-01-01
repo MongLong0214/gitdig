@@ -119,6 +119,27 @@ def test_an_unmet_must_have_beats_a_popular_repository(world, captions, run):
     )
 
 
+def test_another_project_that_fits_keeps_every_must_have_and_link(world, captions, run):
+    other = world.add_repo(
+        "acme/other", {"README.md": "# other\nLive timestamps.\nRuns offline.\n"}
+    )
+    second = answer(
+        "acme/other",
+        other,
+        claim(1, "met", "README.md", "Live timestamps."),
+        claim(2, "met", "README.md", "Runs offline."),
+    )
+
+    code, out, _ = run("check", stdin=verdict(fits(captions), second))
+
+    assert code == 0
+    also = out.split("Also read:\n")[1]
+    assert also.startswith("  acme/other: Fits. ")
+    for need, line in zip(NEEDS, (2, 3), strict=True):
+        assert f"    met      {need}: " in also
+        assert f"/acme/other/blob/{other}/README.md?plain=1#L{line}-L{line}" in also
+
+
 def test_nothing_fits_names_the_closest_and_its_blocker(world, captions, run):
     session = verdict(
         answer(
@@ -176,7 +197,7 @@ def _first(session: dict) -> dict:
         ),
         (
             lambda v: _first(v).update(kind="tool"),
-            'repositories[0].kind is "tool"; expected "app", "library" or "demo"',
+            'repositories[0].kind is "tool"; expected "app", "library", "resource" or "demo"',
         ),
         (
             lambda v: _first(v).update(name="captions"),
@@ -243,6 +264,214 @@ def test_a_quote_copied_from_cleaned_output_still_matches(world, run):
     assert code == 0
     assert out.splitlines()[0] == "Fits: acme/color"
     assert f"https://github.com/acme/color/blob/{sha}/show.py#L2-L3" in out
+    assert err == ""
+
+
+def job(text: str, name: str, sha: str, path: str, quote: str, gets: str = "One command.") -> dict:
+    return {
+        "job": text,
+        "name": name,
+        "revision": sha,
+        "kind": "app",
+        "gets": gets,
+        "catch": "Needs Python 3.11.",
+        "path": path,
+        "quote": quote,
+    }
+
+
+def field(*jobs: dict, topic: str = "Audio & Music") -> dict:
+    return {"topic": topic, "jobs": list(jobs)}
+
+
+@pytest.fixture
+def jobs(world, captions) -> list[dict]:
+    stems = world.add_repo(
+        "acme/stems", {"README.md": "# stems\nSplits any song into vocals, drums and bass.\n"}
+    )
+    denoise = world.add_repo(
+        "acme/denoise",
+        {"denoise.py": "import noise\n\ndef clean(voice):\n    return noise.remove(voice)\n"},
+    )
+    return [
+        job(
+            "Split a song into stems",
+            "acme/stems",
+            stems,
+            "README.md",
+            "Splits any song into vocals, drums and bass.",
+        ),
+        job(
+            "Caption a live talk",
+            "acme/captions",
+            captions,
+            "src/stream.py",
+            "for segment in transcribe(audio, timestamps=True):\n  print(segment.start, segment.text)",
+        ),
+        job(
+            "Clean up a voice recording",
+            "acme/denoise",
+            denoise,
+            "denoise.py",
+            "noise.remove(voice)",
+        ),
+    ]
+
+
+def test_each_job_in_a_field_gets_its_project_and_exact_link(world, jobs, run):
+    stems, captions, denoise = (j["revision"] for j in jobs)
+
+    code, out, err = run("check", stdin=field(*jobs))
+
+    assert code == 0
+    assert out == (
+        "Audio & Music\n"
+        "\n"
+        "1. Split a song into stems\n"
+        "   acme/stems (app): One command.\n"
+        "   Catch: Needs Python 3.11.\n"
+        f"   https://github.com/acme/stems/blob/{stems}/README.md?plain=1#L2-L2"
+        " (documentation says so)\n"
+        "\n"
+        "2. Caption a live talk\n"
+        "   acme/captions (app): One command.\n"
+        "   Catch: Needs Python 3.11.\n"
+        f"   https://github.com/acme/captions/blob/{captions}/src/stream.py#L4-L5\n"
+        "\n"
+        "3. Clean up a voice recording\n"
+        "   acme/denoise (app): One command.\n"
+        "   Catch: Needs Python 3.11.\n"
+        f"   https://github.com/acme/denoise/blob/{denoise}/denoise.py#L4-L4\n"
+    )
+    assert err == ""
+    fetched = {r.url.path.lstrip("/") for r in world.sent("raw.githubusercontent.com")}
+    assert fetched == {
+        f"acme/stems/{stems}/README.md",
+        f"acme/captions/{captions}/src/stream.py",
+        f"acme/denoise/{denoise}/denoise.py",
+    }
+    assert not world.sent("api.github.com")
+
+
+def test_a_job_with_an_invented_quote_leaves_the_list(world, jobs, run):
+    jobs[1]["quote"] = "for segment in transcribe(audio, live=True):"
+    stems, captions, denoise = (j["revision"] for j in jobs)
+
+    code, out, err = run("check", stdin=field(*jobs))
+
+    assert code == 0
+    assert out == (
+        "Audio & Music\n"
+        "\n"
+        "1. Split a song into stems\n"
+        "   acme/stems (app): One command.\n"
+        "   Catch: Needs Python 3.11.\n"
+        f"   https://github.com/acme/stems/blob/{stems}/README.md?plain=1#L2-L2"
+        " (documentation says so)\n"
+        "\n"
+        "2. Clean up a voice recording\n"
+        "   acme/denoise (app): One command.\n"
+        "   Catch: Needs Python 3.11.\n"
+        f"   https://github.com/acme/denoise/blob/{denoise}/denoise.py#L4-L4\n"
+        "\n"
+        "Not confirmed in the source, so not recommended:\n"
+        "  Caption a live talk: acme/captions\n"
+    )
+    assert err == (
+        "acme/captions (Caption a live talk): quote not found in src/stream.py, "
+        "so it is not recommended. Copy it again from "
+        f"gitdig read acme/captions@{captions} src/stream.py\n"
+    )
+
+
+def test_a_field_with_no_confirmed_job_says_so(world, jobs, run):
+    jobs[0]["path"] = "docs/stems.md"
+    jobs[1]["quote"] = "for segment in transcribe(audio, live=True):"
+
+    code, out, err = run("check", stdin=field(*jobs[:2]))
+
+    assert code == 0
+    assert out == (
+        "Audio & Music\n"
+        "\n"
+        "No project was confirmed in the source.\n"
+        "\n"
+        "Not confirmed in the source, so not recommended:\n"
+        "  Split a song into stems: acme/stems\n"
+        "  Caption a live talk: acme/captions\n"
+    )
+    assert "https://" not in out
+    assert err.splitlines()[0] == (
+        "acme/stems (Split a song into stems): docs/stems.md: not found at "
+        f"{jobs[0]['revision']}, so it is not recommended."
+    )
+
+
+def _job(session: dict, index: int) -> dict:
+    return session["jobs"][index]
+
+
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        (
+            lambda v: _job(v, 2).update(name="ACME/Stems"),
+            'jobs[2].name is "ACME/Stems"; expected a different project from jobs[0].',
+        ),
+        (
+            lambda v: _job(v, 1).update(job=" split a SONG  into stems"),
+            'jobs[1].job is " split a SONG  into stems"; expected a different job from jobs[0].',
+        ),
+        (lambda v: v.update(jobs=v["jobs"] * 2), "expected a list of one to five jobs."),
+        (lambda v: v.update(jobs=[]), "jobs is []; expected a list of one to five jobs."),
+        (lambda v: _job(v, 0).pop("quote"), "jobs[0].quote is missing."),
+        (lambda v: _job(v, 1).update(path=""), 'jobs[1].path is ""; expected a non-empty string.'),
+        (lambda v: v.update(topic=" "), 'topic is " "; expected a non-empty string.'),
+        (
+            lambda v: v.update(must_haves=["Runs locally"]),
+            "must_haves is not a field; expected only topic, jobs.",
+        ),
+    ],
+)
+def test_a_bad_field_exploration_is_refused_naming_its_field(change, refusal, world, jobs, run):
+    session = field(*jobs)
+    change(session)
+
+    code, out, err = run("check", stdin=session)
+
+    assert code == 1
+    assert out == ""
+    assert err.startswith("gitdig check refused the input: ")
+    assert refusal in err
+    assert not world.requests
+
+
+def test_a_verdict_with_jobs_is_refused_as_mixed(world, captions, run):
+    session = verdict(fits(captions)) | {"jobs": []}
+
+    code, out, err = run("check", stdin=session)
+
+    assert (code, out) == (1, "")
+    assert "jobs is not a field; expected only must_haves, repositories." in err
+
+
+def test_a_korean_topic_is_printed_unchanged(world, run):
+    sha = world.add_repo("acme/hangul", {"README.md": "# 한글\n본문용 한글 서체입니다.\n"})
+    session = field(
+        job("본문 서체", "acme/hangul", sha, "README.md", "본문용 한글 서체", gets="본문용 서체."),
+        topic="한글 서체",
+    )
+
+    code, out, err = run("check", stdin=session)
+
+    assert code == 0
+    assert out.splitlines()[:4] == [
+        "한글 서체",
+        "",
+        "1. 본문 서체",
+        "   acme/hangul (app): 본문용 서체.",
+    ]
+    assert f"/acme/hangul/blob/{sha}/README.md?plain=1#L2-L2 (documentation says so)" in out
     assert err == ""
 
 

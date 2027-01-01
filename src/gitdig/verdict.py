@@ -1,5 +1,6 @@
 """gitdig check: the session's verdict, with every quote found in the source before it gets a link.
-The session reads and judges; this program fetches the cited files, checks the quotes and decides."""
+The session reads and judges; this program fetches the cited files, checks the quotes and decides.
+For a field the person explores, the input is a topic and up to five jobs with one project each."""
 
 import json
 import re
@@ -46,20 +47,28 @@ class Result:
 
 
 def check(github: GitHub, data: object, say: Say) -> str:
+    if isinstance(data, dict) and "topic" in data:
+        return _explore(github, data, say)
     must_haves, answers = parse(data)
     results = []
     for answer in answers:
-        repo = Repo(answer["name"], answer["revision"])
-        for path in dict.fromkeys(claim["path"] for claim in answer["checks"] if claim["path"]):
-            try:
-                # Output was cleaned before the session copied from it, so compare cleaned text.
-                # Cleaning keeps every newline, so line numbers stay those of the raw file.
-                repo.files[path] = clean(github.file(repo.name, repo.sha, path))
-            except Unreadable as error:
-                repo.unreadable[path] = str(error)
+        paths = [claim["path"] for claim in answer["checks"] if claim["path"]]
+        repo = _fetch(github, answer["name"], answer["revision"], paths)
         results.append(_judge(repo, answer, must_haves, say))
     results.sort(key=_order)
     return _render(results)
+
+
+def _fetch(github: GitHub, name: str, sha: str, paths: list[str]) -> Repo:
+    repo = Repo(name, sha)
+    for path in dict.fromkeys(paths):
+        try:
+            # Output was cleaned before the session copied from it, so compare cleaned text.
+            # Cleaning keeps every newline, so line numbers stay those of the raw file.
+            repo.files[path] = clean(github.file(name, sha, path))
+        except Unreadable as error:
+            repo.unreadable[path] = str(error)
+    return repo
 
 
 # Input
@@ -77,7 +86,10 @@ REPOSITORY = {
         lambda v: isinstance(v, str) and REVISION.fullmatch(v),
         "the full 40-character lowercase revision that gitdig read printed",
     ),
-    "kind": (lambda v: v in ("app", "library", "demo"), '"app", "library" or "demo"'),
+    "kind": (
+        lambda v: v in ("app", "library", "resource", "demo"),
+        '"app", "library", "resource" or "demo"',
+    ),
     "gets": SAYS,
     "catch": SAYS,
     "start": SAYS,
@@ -90,6 +102,16 @@ CHECK = {
     "reason": SAYS,
     "path": ANY_TEXT,
     "quote": ANY_TEXT,
+}
+EXPLORATION = {
+    "topic": SAYS,
+    "jobs": (lambda v: isinstance(v, list) and 1 <= len(v) <= 5, "a list of one to five jobs"),
+}
+JOB = {
+    "job": SAYS,
+    **{key: REPOSITORY[key] for key in ("name", "revision", "kind", "gets", "catch")},
+    "path": SAYS,
+    "quote": SAYS,
 }
 
 
@@ -123,6 +145,23 @@ def parse(data: object) -> tuple[list[str], list[dict]]:
             numbers.add(number)
         parsed.append(answer)
     return must_haves, parsed
+
+
+def parse_exploration(data: object) -> tuple[str, list[dict]]:
+    """A topic and its jobs, each job and each project used once, or a Problem like parse's."""
+    data = _fields(data, "the input", EXPLORATION)
+    jobs: dict[str, int] = {}
+    names: dict[str, int] = {}
+    for index, job in enumerate(data["jobs"]):
+        where = f"jobs[{index}]"
+        _fields(job, where, JOB)
+        first = jobs.setdefault("".join(clean(job["job"]).split()).casefold(), index)
+        if first != index:
+            raise _refuse(f"{where}.job", job["job"], f"a different job from jobs[{first}]")
+        first = names.setdefault(job["name"].lower(), index)
+        if first != index:
+            raise _refuse(f"{where}.name", job["name"], f"a different project from jobs[{first}]")
+    return data["topic"], data["jobs"]
 
 
 def _fields(value: object, where: str, spec: dict, optional: tuple[str, ...] = ()) -> dict:
@@ -190,15 +229,10 @@ def _judge(repo: Repo, answer: dict, must_haves: list[str], say: Say) -> Result:
             checks.append(Check(must_have, "unknown", "Not checked."))
             continue
         path, status, reason = claim["path"], claim["status"], claim["reason"]
-        text = repo.files.get(path)
-        span = locate(text, clean(claim["quote"])) if text is not None else None
-        link = None
-        if span:
-            link = _link(repo, path, span)
-        elif status != "unknown":
+        link, documentation = _cite(repo, path, claim["quote"])
+        if not link and status != "unknown":
             status, reason = "unknown", f"{reason} (quote not found in the source)"
             say(f"{repo.name}, must-have {number} ({one_line(must_have)}): {_why(repo, path)}")
-        documentation = bool(span) and path.lower().endswith(DOCUMENTATION)
         checks.append(Check(must_have, status, reason, link, documentation))
     statuses = {check.status for check in checks}
     if "unmet" in statuses:
@@ -210,13 +244,22 @@ def _judge(repo: Repo, answer: dict, must_haves: list[str], say: Say) -> Result:
     return Result(repo, answer, checks, verdict)
 
 
-def _why(repo: Repo, path: str) -> str:
+def _cite(repo: Repo, path: str, excerpt: str) -> tuple[str | None, bool]:
+    """The link to the quote and whether documentation says it, or no link if it is not there."""
+    text = repo.files.get(path)
+    span = locate(text, clean(excerpt)) if text is not None else None
+    if not span:
+        return None, False
+    return _link(repo, path, span), path.lower().endswith(DOCUMENTATION)
+
+
+def _why(repo: Repo, path: str, outcome: str = "it is now unknown") -> str:
     if not path:
-        return "no path given, so it is now unknown. Give the file and a quote from it."
+        return f"no path given, so {outcome}. Give the file and a quote from it."
     if path in repo.unreadable:
-        return f"{repo.unreadable[path]}, so it is now unknown."
+        return f"{repo.unreadable[path]}, so {outcome}."
     return (
-        f"quote not found in {path}, so it is now unknown. Copy it again from "
+        f"quote not found in {path}, so {outcome}. Copy it again from "
         f"gitdig read {repo.name}@{repo.sha} {shlex.quote(path)}"
     )
 
@@ -227,14 +270,25 @@ def _order(result: Result) -> tuple:
 
 
 def _also(result: Result) -> list[str]:
-    """One line on a repository that is not the best, and the link that settles it if it has one."""
+    """A repository that is not the best: what settles it, or every must-have when it fits too."""
     head = f"  {result.repo.name}: {result.verdict}. "
+    if result.verdict == FITS:
+        return [head + one_line(result.answer["gets"]), *_claims(result, "    ")]
     decisive = {DOES_NOT_FIT: "unmet", NEEDS_CHECKING: "unknown"}.get(result.verdict)
     for check in result.checks:
         if check.status == decisive:
             line = head + _claim(check)
             return [line, f"           {check.link}"] if check.link else [line]
     return [head + one_line(result.answer["gets"])]
+
+
+def _claims(result: Result, indent: str) -> list[str]:
+    lines = []
+    for check in result.checks:
+        lines.append(f"{indent}{check.status:<8} {_claim(check)}")
+        if check.link:
+            lines.append(f"{indent}{'':<8} {check.link}")
+    return lines
 
 
 def _claim(check: Check) -> str:
@@ -258,14 +312,42 @@ def _render(results: list[Result]) -> str:
         f"Start: {one_line(answer['start'])}",
         "",
         "Must-haves:",
+        *_claims(best, "  "),
     ]
-    for check in best.checks:
-        lines.append(f"  {check.status:<8} {_claim(check)}")
-        if check.link:
-            lines.append(f"           {check.link}")
     if others:
         lines += ["", "Also read:"]
         lines += [line for result in others for line in _also(result)]
+    return "\n".join(lines)
+
+
+# A field the person explores
+
+
+def _explore(github: GitHub, data: object, say: Say) -> str:
+    """The topic, then each job whose quote is found, numbered in the given order."""
+    topic, jobs = parse_exploration(data)
+    lines, unconfirmed, number = [one_line(topic)], [], 0
+    for job in jobs:
+        repo = _fetch(github, job["name"], job["revision"], [job["path"]])
+        link, documentation = _cite(repo, job["path"], job["quote"])
+        if not link:
+            unconfirmed.append(f"  {one_line(job['job'])}: {repo.name}")
+            why = _why(repo, job["path"], "it is not recommended")
+            say(f"{repo.name} ({one_line(job['job'])}): {why}")
+            continue
+        number += 1
+        source = " (documentation says so)" if documentation else ""
+        lines += [
+            "",
+            f"{number}. {one_line(job['job'])}",
+            f"   {repo.name} ({job['kind']}): {one_line(job['gets'])}",
+            f"   Catch: {one_line(job['catch'])}",
+            f"   {link}{source}",
+        ]
+    if not number:
+        lines += ["", "No project was confirmed in the source."]
+    if unconfirmed:
+        lines += ["", "Not confirmed in the source, so not recommended:", *unconfirmed]
     return "\n".join(lines)
 
 
