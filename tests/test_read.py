@@ -105,6 +105,42 @@ def test_read_names_the_latest_release_in_one_more_request(world, run):
     assert err == ""
 
 
+def test_read_names_the_release_files_from_the_same_answer(world, run):
+    assets = ["app_arm64.dmg", "app_x64.exe"]
+    world.add_repo(
+        "acme/app",
+        {"README.md": README},
+        release={"tag": "v2.0", "date": "2026-12-01", "files": {}, "assets": assets},
+    )
+
+    code, out, err = run("read", "acme/app")
+
+    assert code == 0
+    assert (
+        "\nlatest release: v2.0 (2026-12-01)\nrelease files: app_arm64.dmg, app_x64.exe\n"
+        "archived: no\n" in out
+    )
+    assert len(world.sent("api.github.com")) == 4
+    assert err == ""
+
+
+def test_release_files_stop_at_fifteen_names_on_one_line(world, run):
+    assets = [f"app-{n:02d}.zip" for n in range(1, 18)]
+    assets[0] = "app-01\x1b[2J\n.zip"
+    world.add_repo(
+        "acme/app",
+        {"README.md": README},
+        release={"tag": "v2.0", "date": "2026-12-01", "files": {}, "assets": assets},
+    )
+
+    _, out, _ = run("read", "acme/app")
+
+    [line] = [line for line in out.splitlines() if line.startswith("release files: ")]
+    shown = ", ".join(f"app-{n:02d}.zip" for n in range(2, 16))
+    assert line == f"release files: app-01[2J .zip, {shown} and 2 more"
+    assert "\x1b" not in out
+
+
 def test_read_without_a_release_says_none_and_nothing_else(world, captions, run):
     code, out, err = run("read", "acme/captions")
 

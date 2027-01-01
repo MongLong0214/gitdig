@@ -1,9 +1,11 @@
 """gitdig check: the session's verdict, with every quote found in the source before it gets a link.
 The session reads and judges; this program fetches the cited files, checks the quotes and decides.
+With a device, it also compares each project's published requirements with that computer.
 For a field the person explores, the input is a topic and up to five jobs with one project each.
 For a tool the person uses, the input is that tool and up to three alternatives to compare."""
 
 import json
+import math
 import re
 import shlex
 import unicodedata
@@ -11,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
+from gitdig import device
 from gitdig.github import GitHub, Problem, Unreadable
 
 Say = Callable[[str], None]
@@ -27,6 +30,12 @@ REVISION = re.compile(r"[0-9a-f]{40}")
 # part that is empty or starts with a dot, so in a URL it cannot climb out of the repository.
 TAG = re.compile(r"(?:(?!\.)[^\x00-\x20\x7f~^:?*\[\\/]+/)*(?!\.)[^\x00-\x20\x7f~^:?*\[\\/]+")
 DOCUMENTATION = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt")
+MATCHES, CONFLICTS = "matches", "conflicts"
+SYSTEMS = {"macos": "macOS", "windows": "Windows", "linux": "Linux"}
+CHIPS = ("arm64", "x86_64")
+GPUS = {"nvidia": "NVIDIA", "apple": "Apple", "amd": "AMD"}
+STATED = ("os", "chip", "memory")  # Named as not stated when the requirements leave them out.
+PUBLISHED = "Published requirements only: gitdig did not run anything or measure speed."
 
 
 @dataclass
@@ -40,7 +49,7 @@ class Repo:
 
 @dataclass
 class Check:
-    must_have: str
+    must_have: str  # Or, for a requirement, what it needs in words.
     status: str
     reason: str
     link: str | None = None
@@ -53,6 +62,7 @@ class Result:
     answer: dict
     checks: list[Check]
     verdict: str
+    requires: list[Check] = field(default_factory=list)
 
 
 def check(github: GitHub, data: object, say: Say) -> str:
@@ -60,14 +70,19 @@ def check(github: GitHub, data: object, say: Say) -> str:
         return _explore(github, data, say)
     if isinstance(data, dict) and "current" in data:
         return _compare(github, data, say)
-    must_haves, answers = parse(data)
+    must_haves, answers, named = parse(data)
+    # This computer is read only when asked for, and only after the input is accepted.
+    facts = device.facts() if named == "this" else dict.fromkeys(DEVICE) | (named or {})
     results = []
     for answer in answers:
         paths = [claim["path"] for claim in answer["checks"] if claim["path"]]
+        paths += [requirement["path"] for requirement in answer["requires"]]
         repo = _fetch(github, answer["name"], answer["revision"], paths, answer["release"])
-        results.append(_judge(repo, answer, must_haves, say))
+        result = _judge(repo, answer, must_haves, say)
+        result.requires = _runs(repo, answer["requires"], facts, named == "this", say)
+        results.append(result)
     results.sort(key=_order)
-    return _render(results)
+    return _render(results, _header(facts, named == "this") if named else None)
 
 
 def _fetch(github: GitHub, name: str, sha: str, paths: list[str], release: str = "") -> Repo:
@@ -116,6 +131,10 @@ REPOSITORY = {
     "start": SAYS,
     "successor": ANY_TEXT,
     "checks": (lambda v: isinstance(v, list), "a list of checks"),
+    "requires": (
+        lambda v: isinstance(v, list) and len(v) <= 6,
+        "a list of zero to six requirements",
+    ),
 }
 CHECK = {
     "number": (lambda v: type(v) is int, "a must-have number"),
@@ -160,8 +179,61 @@ EVIDENCE = {
 }
 
 
-def parse(data: object) -> tuple[list[str], list[dict]]:
-    """The session's verdict, or a Problem naming the exact field and what was expected."""
+def _gb(value: object) -> bool:
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def _each_once(allowed: tuple[str, ...]) -> Callable[[object], bool]:
+    def rule(value: object) -> bool:
+        if not isinstance(value, list) or not value:
+            return False
+        return all(item in allowed for item in value) and len(set(value)) == len(value)
+
+    return rule
+
+
+VERSION = (
+    lambda v: isinstance(v, str) and device.VERSION.fullmatch(v),
+    'a version such as "13.4"',
+)
+DEVICE = {
+    "os": (lambda v: v in tuple(SYSTEMS), '"macos", "windows" or "linux"'),
+    "version": VERSION,
+    "chip": (lambda v: v in CHIPS, '"arm64" or "x86_64"'),
+    "memory_gb": (_gb, "a number of GB"),
+    "gpu": (lambda v: v in (*GPUS, "none"), '"nvidia", "apple", "amd" or "none"'),
+}
+REQUIREMENT = {
+    "what": (lambda v: v in (*STATED, "gpu", "other"), '"os", "chip", "memory", "gpu" or "other"'),
+    "needs": None,
+    "path": SAYS,
+    "quote": SAYS,
+}
+NEEDS = {
+    "os": (
+        lambda v: isinstance(v, dict) and bool(v),
+        'an object of systems and their lowest version, "" for any, such as {"macos": "13"}',
+    ),
+    "chip": (_each_once(CHIPS), 'a list of "arm64", "x86_64" or both'),
+    "memory": (_gb, "a number of GB"),
+    "gpu": (_each_once(tuple(GPUS)), 'a list of one or more of "nvidia", "apple" and "amd"'),
+    "other": SAYS,
+}
+LOWEST = (lambda v: v == "" or VERSION[0](v), '"" for any version, or the lowest, such as "13"')
+SYSTEM_NEEDS = {
+    "macos": LOWEST,
+    "windows": LOWEST,
+    "linux": (lambda v: v == "", '"", since Linux versions differ by distribution'),
+}
+
+
+def parse(data: object) -> tuple[list[str], list[dict], dict | str | None]:
+    """The session's verdict and the device it is for, "this" computer or the facts given, or a
+    Problem naming the exact field and what was expected."""
+    named = None
+    if isinstance(data, dict) and "device" in data:
+        named = _device(data["device"])
+        data = {key: value for key, value in data.items() if key != "device"}
     data = _fields(data, "the input", {"must_haves": None, "repositories": None})
     must_haves = data["must_haves"]
     if not isinstance(must_haves, list) or not must_haves:
@@ -175,7 +247,13 @@ def parse(data: object) -> tuple[list[str], list[dict]]:
     parsed = []
     for index, answer in enumerate(answers):
         where = f"repositories[{index}]"
-        answer = {"successor": ""} | _fields(answer, where, REPOSITORY, optional=("successor",))
+        if isinstance(answer, dict) and "requires" in answer and named is None:
+            raise _refuse(
+                f"{where}.requires", answer["requires"], 'it only with a top-level "device"'
+            )
+        optional = ("successor", "requires")
+        answer = {"successor": "", "requires": []} | _fields(answer, where, REPOSITORY, optional)
+        _requires(answer["requires"], where)
         numbers: set[int] = set()
         for position, claim in enumerate(answer["checks"]):
             at = f"{where}.checks[{position}]"
@@ -189,7 +267,35 @@ def parse(data: object) -> tuple[list[str], list[dict]]:
                 )
             numbers.add(number)
         parsed.append(answer)
-    return must_haves, parsed
+    return must_haves, parsed, named
+
+
+def _device(value: object) -> dict | str:
+    if value == "this":
+        return value
+    if not isinstance(value, dict) or not value:
+        raise _refuse("device", value, f'"this" or an object with any of {", ".join(DEVICE)}')
+    _fields(value, "device", DEVICE, optional=tuple(DEVICE))
+    if "version" in value and "os" not in value:
+        raise _refuse("device.version", value["version"], "it only together with device.os")
+    return value
+
+
+def _requires(requires: list, where: str) -> None:
+    """Each requirement, with what it needs in the form its what asks for, each what used once
+    except other."""
+    used: dict[str, int] = {}
+    for position, requirement in enumerate(requires):
+        at = f"{where}.requires[{position}]"
+        what = _fields(requirement, at, REQUIREMENT)["what"]
+        first = used.setdefault(what, position)
+        if first != position and what != "other":
+            raise _refuse(f"{at}.what", what, f'a different one from requires[{first}], or "other"')
+        rule, needs = NEEDS[what], requirement["needs"]
+        if not rule[0](needs):
+            raise _refuse(f"{at}.needs", needs, rule[1])
+        if what == "os":
+            _fields(needs, f"{at}.needs", SYSTEM_NEEDS, optional=tuple(SYSTEM_NEEDS))
 
 
 def parse_exploration(data: object) -> tuple[str, list[dict]]:
@@ -360,6 +466,138 @@ def _why(repo: Repo, path: str, outcome: str = "it is now unknown") -> str:
     )
 
 
+# A device
+
+
+def _runs(repo: Repo, requires: list[dict], facts: dict, this: bool, say: Say) -> list[Check]:
+    """Each published requirement against the device, once its quote is found. This never
+    changes the verdict or the order."""
+    checks = []
+    for requirement in requires:
+        needs, path = _needs(requirement), requirement["path"]
+        link, documentation = _cite(repo, path, requirement["quote"])
+        if not link:
+            checks.append(Check(needs, "unknown", "quote not found in the source"))
+            say(f"{repo.name}, requirement ({needs}): {_why(repo, path)}")
+            continue
+        status, reason = _meets(requirement, facts, this)
+        checks.append(Check(needs, status, reason, link, documentation))
+    return checks
+
+
+def _needs(requirement: dict) -> str:
+    """What the requirement needs in words, from its structured values except for other."""
+    what, needs = requirement["what"], requirement["needs"]
+    if what == "os":
+        systems = [f"{SYSTEMS[name]} {lowest}".strip() for name, lowest in needs.items()]
+        return f"Needs {_or(systems)}"
+    if what == "chip":
+        return f"Needs an {_or(needs)} chip"
+    if what == "memory":
+        return f"Needs {needs:g} GB of memory"
+    if what == "gpu":
+        return f"Needs an {_or([GPUS[gpu] for gpu in needs])} GPU"
+    return one_line(needs)
+
+
+def _or(names: list[str]) -> str:
+    return f"{', '.join(names[:-1])} or {names[-1]}" if len(names) > 1 else names[0]
+
+
+def _meets(requirement: dict, facts: dict, this: bool) -> tuple[str, str]:
+    """matches, conflicts or unknown, and why when the device and the need do not say it."""
+    what, needs, system = requirement["what"], requirement["needs"], facts["os"]
+
+    def unknown(fact: str) -> tuple[str, str]:
+        reason = f"gitdig could not read this computer's {fact}" if this else f"{fact} not given"
+        return "unknown", reason
+
+    if what == "other":
+        return "unknown", "gitdig does not check this"
+    if what == "os":
+        if system is None:
+            return unknown("system")
+        if system not in needs:
+            return CONFLICTS, ""
+        lowest, version = needs[system], facts["version"]
+        if not lowest:
+            return MATCHES, ""
+        if version is None:
+            return unknown(f"{SYSTEMS[system]} version")
+        later = _at_least(version, lowest)
+        if later is None:
+            return "unknown", f"{SYSTEMS[system]} version known only as {version}"
+        return MATCHES if later else CONFLICTS, ""
+    if what == "chip":
+        chip = facts["chip"]
+        if chip is None:
+            return unknown("chip")
+        if chip in needs:
+            return MATCHES, ""
+        if chip == "arm64" and system == "macos":
+            return "unknown", "built for Intel; it may run through Rosetta"
+        if chip == "arm64" and system == "windows":
+            return "unknown", "built for x86_64; Windows on Arm may run it through emulation"
+        if chip == "arm64" and system is None:
+            return unknown("system")
+        return CONFLICTS, ""
+    if what == "memory":
+        memory = facts["memory_gb"]
+        if memory is None:
+            return unknown("memory")
+        # Total memory as reported can be a little under the nominal size: 15.6 for 16.
+        return MATCHES if memory >= needs * 0.9 else CONFLICTS, ""
+    gpu = facts["gpu"]
+    if gpu is None:
+        return unknown("GPU")
+    return MATCHES if gpu in needs else CONFLICTS, ""
+
+
+def _at_least(version: str, lowest: str) -> bool | None:
+    """Whether version is lowest or later, part by part as numbers: 9 < 10, 13 <= 13.4. None when
+    version is too coarse to tell, as 10 against 10.0.19041."""
+    have, need = ([int(part) for part in text.split(".")] for text in (version, lowest))
+    if len(have) < len(need) and have == need[: len(have)] and any(need[len(have) :]):
+        return None
+    width = max(len(have), len(need))
+    return have + [0] * (width - len(have)) >= need + [0] * (width - len(need))
+
+
+def _header(facts: dict, this: bool) -> str:
+    system = SYSTEMS.get(facts["os"], "")
+    if system and facts["version"]:
+        system += f" {facts['version']}"
+    chip = facts["chip"] or ""
+    if facts["os"] == "macos" and chip:
+        chip = {"arm64": "Apple silicon", "x86_64": "Intel"}[chip]
+    memory = f"{facts['memory_gb']:g} GB" if facts["memory_gb"] else ""
+    gpu = {name: f"{maker} GPU" for name, maker in GPUS.items()} | {"none": "no GPU"}
+    gpu = gpu.get(facts["gpu"], "")
+    if chip == "Apple silicon" and facts["gpu"] == "apple":
+        gpu = ""  # Apple silicon already says it.
+    described = ", ".join(part for part in (system, chip, memory, gpu) if part)
+    if this:
+        return f"Runs on this computer ({described})?" if described else "Runs on this computer?"
+    return f"Runs on {described}?" if system else f"Runs on a computer with {described}?"
+
+
+def _runs_on(result: Result, header: str | None, indent: str) -> list[str]:
+    """The device and each requirement against it, then which of os, chip and memory the
+    project's requirements leave out."""
+    if header is None:
+        return []
+    lines = [f"{indent}{header}"]
+    for check in result.requires:
+        note = f" ({check.reason})" if check.reason else ""
+        link = f": {check.link}" if check.link else ""
+        source = " (documentation says so)" if check.documentation else ""
+        lines.append(f"{indent}  {check.status:<9} {check.must_have}{note}{link}{source}")
+    stated = {requirement["what"] for requirement in result.answer["requires"]}
+    if missing := [what for what in STATED if what not in stated]:
+        lines.append(f"{indent}  Not stated in what was read: {', '.join(missing)}")
+    return lines
+
+
 def _order(result: Result) -> tuple:
     unmet = sum(check.status == "unmet" for check in result.checks)
     superseded = bool(result.answer["successor"].strip())
@@ -368,10 +606,11 @@ def _order(result: Result) -> tuple:
     return RANK[result.verdict], unmet, superseded, prose
 
 
-def _also(result: Result) -> list[str]:
-    """A repository that is not the best: its verdict, what it gets and every must-have."""
+def _also(result: Result, header: str | None) -> list[str]:
+    """A repository that is not the best: its verdict, what it gets, every must-have and, with a
+    device, its requirements."""
     head = f"  {result.repo.name}: {result.verdict}. {one_line(result.answer['gets'])}"
-    return [head, *_claims(result, "    ")]
+    return [head, *_claims(result, "    "), *_runs_on(result, header, "    ")]
 
 
 def _closest(results: list[Result]) -> str | None:
@@ -415,7 +654,7 @@ def _claim(check: Check) -> str:
     return f"{one_line(check.must_have)}: {one_line(check.reason)}{source}"
 
 
-def _render(results: list[Result]) -> str:
+def _render(results: list[Result], header: str | None = None) -> str:
     best, others = results[0], results[1:]
     answer = best.answer
     headline = f"{best.verdict}: {best.repo.name}"
@@ -434,9 +673,13 @@ def _render(results: list[Result]) -> str:
         "Must-haves:",
         *_claims(best, "  "),
     ]
+    if header:
+        lines += ["", *_runs_on(best, header, "")]
     if others:
         lines += ["", "Also read:"]
-        lines += [line for result in others for line in _also(result)]
+        lines += [line for result in others for line in _also(result, header)]
+    if header:
+        lines += ["", PUBLISHED]
     return "\n".join(lines)
 
 

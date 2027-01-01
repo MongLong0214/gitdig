@@ -110,6 +110,7 @@ def front(github: GitHub, repo: str, say: Say) -> str:
     page = Page(f"{name}@{sha}", [readme, "/"])
     parent = (record.get("parent") or {}).get("full_name")
     release = github.release(name)
+    assets = [asset["name"] for asset in release.get("assets") or []] if release else []
     facts = [
         f"name: {name}",
         f"revision: {sha} (default branch {branch})",
@@ -119,6 +120,7 @@ def front(github: GitHub, repo: str, say: Say) -> str:
         f"latest release: {release['tag_name']} ({(release.get('published_at') or '?')[:10]})"
         if release
         else "latest release: none",
+        *([_release_files(assets)] if assets else []),
         f"archived: {'yes' if record.get('archived') else 'no'}",
         f"fork of: {parent}" if parent else "fork of: not a fork",
     ]
@@ -156,6 +158,12 @@ def front(github: GitHub, repo: str, say: Say) -> str:
     else:
         page.lines("directory", "/", "/", paths, 1, len(paths))
     return page.render()
+
+
+def _release_files(names: list[str]) -> str:
+    """The names of the latest release's files, at most 15. Facts are put on one line later."""
+    more = f" and {len(names) - 15} more" if len(names) > 15 else ""
+    return f"release files: {', '.join(names[:15])}{more}"
 
 
 def files(
