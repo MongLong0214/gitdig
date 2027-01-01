@@ -16,11 +16,16 @@ from gitdig.github import GitHub, Problem, Unreadable
 Say = Callable[[str], None]
 
 FITS, NEEDS_CHECKING, DOES_NOT_FIT = "Fits", "Needs checking", "Does not fit"
-RANK = {FITS: 0, NEEDS_CHECKING: 1, DOES_NOT_FIT: 2}
+DOCUMENTED, NOT_RELEASED = "Fits by its documentation only", "Not released yet"
+RANK = {FITS: 0, DOCUMENTED: 1, NOT_RELEASED: 2, NEEDS_CHECKING: 3, DOES_NOT_FIT: 4}
+UNRELEASED = "unreleased"
 BETTER, NOT_BETTER = "Better", "Not better"
 COMPARED = {BETTER: 0, NEEDS_CHECKING: 1, NOT_BETTER: 2}
 NAME = re.compile(r"[A-Za-z0-9-]+/[\w.-]+", re.ASCII)
 REVISION = re.compile(r"[0-9a-f]{40}")
+# A git tag, which may hold / @ +: no space or control character, none of ~^:?*[\, and no path
+# part that is empty or starts with a dot, so in a URL it cannot climb out of the repository.
+TAG = re.compile(r"(?:(?!\.)[^\x00-\x20\x7f~^:?*\[\\/]+/)*(?!\.)[^\x00-\x20\x7f~^:?*\[\\/]+")
 DOCUMENTATION = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt")
 
 
@@ -30,6 +35,7 @@ class Repo:
     sha: str
     files: dict[str, str] = field(default_factory=dict)
     unreadable: dict[str, str] = field(default_factory=dict)
+    release: "Repo | None" = None  # The same files at the latest release tag, whose name is sha.
 
 
 @dataclass
@@ -58,21 +64,27 @@ def check(github: GitHub, data: object, say: Say) -> str:
     results = []
     for answer in answers:
         paths = [claim["path"] for claim in answer["checks"] if claim["path"]]
-        repo = _fetch(github, answer["name"], answer["revision"], paths)
+        repo = _fetch(github, answer["name"], answer["revision"], paths, answer["release"])
         results.append(_judge(repo, answer, must_haves, say))
     results.sort(key=_order)
     return _render(results)
 
 
-def _fetch(github: GitHub, name: str, sha: str, paths: list[str]) -> Repo:
+def _fetch(github: GitHub, name: str, sha: str, paths: list[str], release: str = "") -> Repo:
+    """The cited files at the revision and, with a release tag, at that tag too."""
     repo = Repo(name, sha)
-    for path in dict.fromkeys(paths):
-        try:
-            # Output was cleaned before the session copied from it, so compare cleaned text.
-            # Cleaning keeps every newline, so line numbers stay those of the raw file.
-            repo.files[path] = clean(github.file(name, sha, path))
-        except Unreadable as error:
-            repo.unreadable[path] = str(error)
+    sources = [(repo, sha)]
+    if release:
+        repo.release = Repo(name, release)
+        sources.append((repo.release, f"refs/tags/{release}"))
+    for source, ref in sources:
+        for path in dict.fromkeys(paths):
+            try:
+                # Output was cleaned before the session copied from it, so compare cleaned text.
+                # Cleaning keeps every newline, so line numbers stay those of the raw file.
+                source.files[path] = clean(github.file(name, ref, path))
+            except Unreadable as error:
+                source.unreadable[path] = str(error)
     return repo
 
 
@@ -90,6 +102,10 @@ REPOSITORY = {
     "revision": (
         lambda v: isinstance(v, str) and REVISION.fullmatch(v),
         "the full 40-character lowercase revision that gitdig read printed",
+    ),
+    "release": (
+        lambda v: isinstance(v, str) and (v == "" or TAG.fullmatch(v)),
+        'the latest release tag that gitdig read printed, or "" if it printed none',
     ),
     "kind": (
         lambda v: v in ("app", "library", "resource", "demo"),
@@ -129,7 +145,7 @@ COMPARISON = {
 }
 CURRENT = {key: REPOSITORY[key] for key in ("name", "revision", "kind", "gets")}
 ALTERNATIVE = {
-    **{key: REPOSITORY[key] for key in ("name", "revision", "kind", "gets", "start")},
+    **{key: REPOSITORY[key] for key in ("name", "revision", "release", "kind", "gets", "start")},
     "better": (lambda v: v in ("yes", "no", "unknown"), '"yes", "no" or "unknown"'),
     **dict.fromkeys(CLAIMS),
 }
@@ -264,7 +280,8 @@ def _link(repo: Repo, path: str, span: tuple[int, int]) -> str:
     # GitHub renders these formats, and a line anchor only works in the plain view.
     plain = "?plain=1" if path.lower().endswith((".md", ".markdown", ".rst", ".adoc")) else ""
     first, last = span
-    return f"https://github.com/{repo.name}/blob/{repo.sha}/{quote(path)}{plain}#L{first}-L{last}"
+    where = f"{quote(repo.sha)}/{quote(path)}"
+    return f"https://github.com/{repo.name}/blob/{where}{plain}#L{first}-L{last}"
 
 
 def _judge(repo: Repo, answer: dict, must_haves: list[str], say: Say) -> Result:
@@ -277,27 +294,59 @@ def _judge(repo: Repo, answer: dict, must_haves: list[str], say: Say) -> Result:
             continue
         path, status, reason = claim["path"], claim["status"], claim["reason"]
         link, documentation = _cite(repo, path, claim["quote"])
+        which = f"{repo.name}, must-have {number} ({one_line(must_have)})"
         if not link and status != "unknown":
             status, reason = "unknown", f"{reason} (quote not found in the source)"
-            say(f"{repo.name}, must-have {number} ({one_line(must_have)}): {_why(repo, path)}")
+            say(f"{which}: {_why(repo, path)}")
+        elif status == "met" and not _released(repo, path, claim["quote"]):
+            status, reason = UNRELEASED, f"{reason} {_not_in(repo)}"
+            say(f"{which}: {_unreleased(repo, path, 'it is unreleased')}")
         checks.append(Check(must_have, status, reason, link, documentation))
     statuses = {check.status for check in checks}
     if "unmet" in statuses:
         verdict = DOES_NOT_FIT
     elif "unknown" in statuses:
         verdict = NEEDS_CHECKING
+    elif UNRELEASED in statuses:
+        verdict = NOT_RELEASED
+    elif all(check.documentation for check in checks):
+        verdict = DOCUMENTED
     else:
         verdict = FITS
     return Result(repo, answer, checks, verdict)
 
 
+def _find(repo: Repo | None, path: str, excerpt: str) -> tuple[int, int] | None:
+    text = repo.files.get(path) if repo else None
+    return locate(text, clean(excerpt)) if text is not None else None
+
+
 def _cite(repo: Repo, path: str, excerpt: str) -> tuple[str | None, bool]:
-    """The link to the quote and whether documentation says it, or no link if it is not there."""
-    text = repo.files.get(path)
-    span = locate(text, clean(excerpt)) if text is not None else None
-    if not span:
-        return None, False
-    return _link(repo, path, span), path.lower().endswith(DOCUMENTATION)
+    """The link to the quote and whether documentation says it, or no link if it is not there.
+    With a release, a quote the revision does not have is looked up at the release tag."""
+    for source in (repo, repo.release):
+        if span := _find(source, path, excerpt):
+            return _link(source, path, span), path.lower().endswith(DOCUMENTATION)
+    return None, False
+
+
+def _released(repo: Repo, path: str, excerpt: str) -> bool:
+    """Whether the latest release has the quote. Without a release there is nothing to compare."""
+    return repo.release is None or _find(repo.release, path, excerpt) is not None
+
+
+def _not_in(repo: Repo) -> str:
+    return f"(not in the latest release, {one_line(repo.release.sha)})"
+
+
+def _unreleased(repo: Repo, path: str, outcome: str) -> str:
+    release = repo.release
+    missing = release.unreadable.get(path) or f"quote not found in {path} at {release.sha}"
+    command = f"gitdig read {shlex.quote(f'{repo.name}@{release.sha}')} {shlex.quote(path)}"
+    return (
+        f"{missing}, so {outcome}. The release may word it differently: look with "
+        f"{command} --find '...' and quote the line from there, or leave it unreleased."
+    )
 
 
 def _why(repo: Repo, path: str, outcome: str = "it is now unknown") -> str:
@@ -307,26 +356,49 @@ def _why(repo: Repo, path: str, outcome: str = "it is now unknown") -> str:
         return f"{repo.unreadable[path]}, so {outcome}."
     return (
         f"quote not found in {path}, so {outcome}. Copy it again from "
-        f"gitdig read {repo.name}@{repo.sha} {shlex.quote(path)}"
+        f"gitdig read {shlex.quote(f'{repo.name}@{repo.sha}')} {shlex.quote(path)}"
     )
 
 
 def _order(result: Result) -> tuple:
     unmet = sum(check.status == "unmet" for check in result.checks)
-    return RANK[result.verdict], unmet, bool(result.answer["successor"].strip())
+    superseded = bool(result.answer["successor"].strip())
+    # Prose must not beat code: a must-have quoted from documentation weighs less.
+    prose = sum(check.documentation for check in result.checks)
+    return RANK[result.verdict], unmet, superseded, prose
 
 
 def _also(result: Result) -> list[str]:
-    """A repository that is not the best: what settles it, or every must-have when it fits too."""
-    head = f"  {result.repo.name}: {result.verdict}. "
-    if result.verdict == FITS:
-        return [head + one_line(result.answer["gets"]), *_claims(result, "    ")]
-    decisive = {DOES_NOT_FIT: "unmet", NEEDS_CHECKING: "unknown"}.get(result.verdict)
-    for check in result.checks:
-        if check.status == decisive:
-            line = head + _claim(check)
-            return [line, f"           {check.link}"] if check.link else [line]
-    return [head + one_line(result.answer["gets"])]
+    """A repository that is not the best: its verdict, what it gets and every must-have."""
+    head = f"  {result.repo.name}: {result.verdict}. {one_line(result.answer['gets'])}"
+    return [head, *_claims(result, "    ")]
+
+
+def _closest(results: list[Result]) -> str | None:
+    """When nothing fits: the first project in ranked order that one must-have keeps from fitting."""
+    for result in results:
+        missing = [check for check in result.checks if check.status != "met"]
+        if len(missing) == 1:
+            must_have = one_line(missing[0].must_have)
+            return f'Fits without "{must_have}": {result.repo.name}. Not applied; ask first.'
+    return None
+
+
+def _table(results: list[Result]) -> list[str]:
+    """One row per must-have and one column per project in ranked order, then the verdicts."""
+
+    def row(cells: list[str]) -> str:
+        return "| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |"
+
+    lines = [
+        row(["Must-have", *(result.repo.name for result in results)]),
+        row(["---"] * (len(results) + 1)),
+    ]
+    for index, check in enumerate(results[0].checks):
+        statuses = [result.checks[index].status for result in results]
+        lines.append(row([one_line(check.must_have), *statuses]))
+    lines.append(row(["Verdict", *(result.verdict for result in results)]))
+    return lines
 
 
 def _claims(result: Result, indent: str) -> list[str]:
@@ -349,11 +421,12 @@ def _render(results: list[Result]) -> str:
     headline = f"{best.verdict}: {best.repo.name}"
     if best.verdict == DOES_NOT_FIT:
         headline = f"Nothing gitdig read fits. Closest: {best.repo.name}"
-    lines = [
-        headline,
-        f"https://github.com/{best.repo.name}",
-        one_line(answer["gets"]),
-        "",
+    lines = [headline, f"https://github.com/{best.repo.name}", one_line(answer["gets"]), ""]
+    if best.verdict == DOES_NOT_FIT and (closest := _closest(results)):
+        lines += [closest, ""]
+    if others:
+        lines += [*_table(results), ""]
+    lines += [
         f"Kind: {one_line(answer['kind'])}",
         f"Catch: {one_line(answer['catch'])}",
         f"Start: {one_line(answer['start'])}",
@@ -414,7 +487,11 @@ def _compare(github: GitHub, data: object, say: Say) -> str:
     weighed = []
     for alternative in alternatives:
         repo = _fetch(
-            github, alternative["name"], alternative["revision"], cited(alternative, "alternative")
+            github,
+            alternative["name"],
+            alternative["revision"],
+            cited(alternative, "alternative"),
+            alternative["release"],
         )
         weighed.append(_weigh({"current": base, "alternative": repo}, alternative, say))
     verdicts = [verdict for verdict, _ in weighed]
@@ -436,21 +513,29 @@ def _compare(github: GitHub, data: object, say: Say) -> str:
 
 
 def _weigh(repos: dict[str, Repo], alternative: dict, say: Say) -> tuple[str, list[str]]:
-    """The alternative's verdict and its lines. It is better only when its own source shows the gain."""
+    """The alternative's verdict and its lines. It is better only when its own source shows the gain,
+    and the gain is in its latest release when it has one."""
     repo, verdict, body = repos["alternative"], NEEDS_CHECKING, []
     for key in CLAIMS:
-        claim, found, links = alternative[key], True, []
+        claim, found, links, released = alternative[key], True, [], True
         for evidence in claim["evidence"]:
             source = repos[evidence["of"]]
+            which = f"{source.name}, {key} of {repo.name} ({one_line(claim['says'])})"
             link, documentation = _cite(source, evidence["path"], evidence["quote"])
             if link:
                 links.append(f"  {link}{' (documentation says so)' if documentation else ''}")
+                judged = key == "gain" and alternative["better"] == "yes"
+                if judged and not _released(source, evidence["path"], evidence["quote"]):
+                    released = False
+                    why = _unreleased(source, evidence["path"], "the gain is unreleased")
+                    say(f"{which}: {why}")
                 continue
             found = False
-            why = _why(source, evidence["path"], f"the {key} is not confirmed")
-            say(f"{source.name}, {key} of {repo.name} ({one_line(claim['says'])}): {why}")
+            say(f"{which}: {_why(source, evidence['path'], f'the {key} is not confirmed')}")
         confirmed = found and bool(claim["evidence"])
         mark = "" if confirmed else " (not confirmed in the source)"
+        if not released:
+            mark += f" {_not_in(repo)}"
         label = "Why" if key == "gain" and alternative["better"] != "yes" else key.capitalize()
         body += [f"{label}: {one_line(claim['says'])}{mark}", *links]
         if key == "gain" and confirmed:
@@ -463,7 +548,7 @@ def _weigh(repos: dict[str, Repo], alternative: dict, say: Say) -> tuple[str, li
                 alternative["better"] == "no"
             ):  # The tool in use may already do it: one side is enough.
                 verdict = NOT_BETTER
-            elif alternative["better"] == "yes" and "alternative" in sides:
+            elif alternative["better"] == "yes" and "alternative" in sides and released:
                 verdict = BETTER
     return verdict, [
         "",

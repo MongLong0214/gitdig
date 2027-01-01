@@ -33,7 +33,10 @@ class World:
         self.renamed: dict[str, str] = {}
         self.override = None
 
-    def add_repo(self, name: str, files: dict[str, str | bytes], **item) -> str:
+    def add_repo(
+        self, name: str, files: dict[str, str | bytes], release: dict | None = None, **item
+    ) -> str:
+        """release: {"tag": ..., "date": "YYYY-MM-DD", "files": {...}}, the files at that tag."""
         sha = hashlib.sha1(name.encode()).hexdigest()
         item = {
             "full_name": name,
@@ -48,7 +51,7 @@ class World:
             "archived": False,
             "fork": False,
         } | item
-        self.repos[name.lower()] = {"item": item, "sha": sha, "files": files}
+        self.repos[name.lower()] = {"item": item, "sha": sha, "files": files, "release": release}
         return sha
 
     def sent(self, host: str, path: str = "") -> list[httpx.Request]:
@@ -61,12 +64,12 @@ class World:
         signed = "authorization" in request.headers
         host, path = request.url.host, request.url.path
         if host == "raw.githubusercontent.com":
-            owner, name, sha, file = path.lstrip("/").split("/", 3)
+            owner, name, ref_and_file = path.lstrip("/").split("/", 2)
             repo = self._repo(f"{owner}/{name}", signed)
-            if repo and repo["sha"] == sha and file in repo["files"]:
-                content = repo["files"][file]
-                return httpx.Response(200, content=_bytes(content))
-            return httpx.Response(404)
+            content = self._raw(repo, ref_and_file) if repo else None
+            if content is None:
+                return httpx.Response(404)
+            return httpx.Response(200, content=_bytes(content))
         if host != "api.github.com":
             return httpx.Response(404)
         if path == "/search/repositories":
@@ -85,10 +88,29 @@ class World:
             return httpx.Response(200, json=repo["item"])
         if parts[4] == "commits":
             return httpx.Response(200, text=repo["sha"])
+        if parts[4] == "releases":
+            release = repo["release"]
+            if not release:
+                return httpx.Response(404, json={"message": "Not Found"})
+            published = f"{release['date']}T12:00:00Z"
+            return httpx.Response(200, json={"tag_name": release["tag"], "published_at": published})
         if parts[6] != repo["sha"]:
             return httpx.Response(404)
         tree = [{"path": p, "type": "blob"} for p in repo["files"]]
         return httpx.Response(200, json={"sha": repo["sha"], "tree": tree, "truncated": False})
+
+    def _raw(self, repo: dict, ref_and_file: str) -> str | bytes | None:
+        """A file by revision, by refs/tags/TAG, or by a tag name without a slash, like GitHub."""
+        refs = [(repo["sha"], repo["files"])]
+        if release := repo["release"]:
+            refs.append((f"refs/tags/{release['tag']}", release["files"]))
+            if "/" not in release["tag"]:
+                refs.append((release["tag"], release["files"]))
+        for ref, files in refs:
+            file = ref_and_file.removeprefix(f"{ref}/")
+            if file != ref_and_file and file in files:
+                return files[file]
+        return None
 
     def _repo(self, name: str, signed: bool) -> dict | None:
         repo = self.repos.get(name.lower())

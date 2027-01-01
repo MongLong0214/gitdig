@@ -1,7 +1,14 @@
 import pytest
-from conftest import BLOCK
+from conftest import BLOCK, DEMO_PY, README, STREAM_PY
 
 NEEDS = ["Timestamps while speaking", "Runs locally"]
+# The latest release of acme/captions, before timestamps.
+RELEASED_PY = """import sys
+
+def stream(audio):
+    for segment in transcribe(audio):
+        print(segment.text)
+"""
 
 
 def claim(
@@ -10,10 +17,13 @@ def claim(
     return {"number": number, "status": status, "reason": reason, "path": path, "quote": quote}
 
 
-def answer(name: str, sha: str, *claims: dict, successor: str | None = None) -> dict:
+def answer(
+    name: str, sha: str, *claims: dict, successor: str | None = None, release: str = ""
+) -> dict:
     answer = {
         "name": name,
         "revision": sha,
+        "release": release,
         "kind": "app",
         "gets": "Live captions in the terminal.",
         "catch": "Needs a microphone.",
@@ -112,10 +122,12 @@ def test_an_unmet_must_have_beats_a_popular_repository(world, captions, run):
 
     assert code == 0
     assert out.splitlines()[0] == "Fits: acme/captions"
-    assert (
-        "Also read:\n  big/popular: Does not fit. Timestamps while speaking: No live timestamps."
-        " (documentation says so)\n"
-        f"           https://github.com/big/popular/blob/{popular}/README.md?plain=1#L2-L2" in out
+    assert out.split("Also read:\n")[1] == (
+        "  big/popular: Does not fit. Live captions in the terminal.\n"
+        "    unmet    Timestamps while speaking: No live timestamps. (documentation says so)\n"
+        f"             https://github.com/big/popular/blob/{popular}/README.md?plain=1#L2-L2\n"
+        "    met      Runs locally: Shown. (documentation says so)\n"
+        f"             https://github.com/big/popular/blob/{popular}/README.md?plain=1#L1-L1\n"
     )
 
 
@@ -134,7 +146,7 @@ def test_another_project_that_fits_keeps_every_must_have_and_link(world, caption
 
     assert code == 0
     also = out.split("Also read:\n")[1]
-    assert also.startswith("  acme/other: Fits. ")
+    assert also.startswith("  acme/other: Fits by its documentation only. ")
     for need, line in zip(NEEDS, (2, 3), strict=True):
         assert f"    met      {need}: " in also
         assert f"/acme/other/blob/{other}/README.md?plain=1#L{line}-L{line}" in also
@@ -161,16 +173,22 @@ def test_nothing_fits_names_the_closest_and_its_blocker(world, captions, run):
 
 
 def test_a_superseded_project_ranks_below_an_equal_fit(world, captions, run):
-    old = world.add_repo("old/captions", {"README.md": "# old\nUse acme/captions instead.\n"})
+    old = world.add_repo(
+        "old/captions",
+        {"README.md": "# old\nUse acme/captions instead.\n", "old.py": "live(local=True)\n"},
+    )
+    current = fits(captions)
+    # Fewer must-haves on documentation comes first only after the superseded rule.
+    current["checks"][1] = claim(2, "met", "README.md", "Start with: captions --live")
     session = verdict(
         answer(
             "old/captions",
             old,
-            claim(1, "met", "README.md", "# old"),
-            claim(2, "met", "README.md", "# old"),
+            claim(1, "met", "old.py", "live(local=True)"),
+            claim(2, "met", "old.py", "live(local=True)"),
             successor="acme/captions",
         ),
-        fits(captions),
+        current,
     )
 
     code, out, _ = run("check", stdin=session)
@@ -178,6 +196,252 @@ def test_a_superseded_project_ranks_below_an_equal_fit(world, captions, run):
     assert code == 0
     assert out.splitlines()[0] == "Fits: acme/captions"
     assert "  old/captions: Fits. Live captions in the terminal." in out
+
+
+def released(world, tag: str = "v1.8.2", files: dict | None = None) -> str:
+    """acme/captions, whose latest release does not have timestamps yet."""
+    if files is None:
+        files = {"src/stream.py": RELEASED_PY, "examples/live demo.py": DEMO_PY}
+    return world.add_repo(
+        "acme/captions",
+        {"README.md": README, "src/stream.py": STREAM_PY, "examples/live demo.py": DEMO_PY},
+        release={"tag": tag, "date": "2026-10-01", "files": files},
+    )
+
+
+def test_a_feature_only_in_the_source_is_unreleased(world, run, monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    sha = released(world)
+    session = fits(sha) | {"release": "v1.8.2"}
+
+    code, out, err = run("check", stdin=verdict(session))
+
+    assert code == 0
+    assert out.splitlines()[0] == "Not released yet: acme/captions"
+    assert out.split("Must-haves:\n")[1] == (
+        "  unreleased Timestamps while speaking: Shown. (not in the latest release, v1.8.2)\n"
+        f"           https://github.com/acme/captions/blob/{sha}/src/stream.py#L4-L5\n"
+        "  met      Runs locally: Shown.\n"
+        f"           https://github.com/acme/captions/blob/{sha}/examples/live%20demo.py#L1-L1\n"
+    )
+    assert err == (
+        "acme/captions, must-have 1 (Timestamps while speaking): quote not found in src/stream.py"
+        " at v1.8.2, so it is unreleased. The release may word it differently: look with "
+        "gitdig read acme/captions@v1.8.2 src/stream.py --find '...' and quote the line from "
+        "there, or leave it unreleased.\n"
+    )
+    raw = world.sent("raw.githubusercontent.com")
+    assert [r.url.path.removeprefix("/acme/captions/") for r in raw] == [
+        f"{sha}/src/stream.py",
+        f"{sha}/examples/live demo.py",
+        "refs/tags/v1.8.2/src/stream.py",
+        "refs/tags/v1.8.2/examples/live demo.py",
+    ]
+    assert all("authorization" not in r.headers for r in raw)
+    assert not world.sent("api.github.com")
+
+
+def test_the_release_quoted_in_its_own_words_fits_with_a_tag_link(world, run):
+    sha = released(world)
+    session = fits(sha) | {"release": "v1.8.2"}
+    session["checks"][0]["quote"] = "for segment in transcribe(audio):\n    print(segment.text)"
+
+    code, out, err = run("check", stdin=verdict(session))
+
+    assert code == 0
+    assert out.splitlines()[0] == "Fits: acme/captions"
+    assert (
+        "  met      Timestamps while speaking: Shown.\n"
+        "           https://github.com/acme/captions/blob/v1.8.2/src/stream.py#L4-L5\n" in out
+    )
+    assert f"/blob/{sha}/examples/live%20demo.py#L1-L1" in out
+    assert err == ""
+
+
+def test_a_file_missing_at_the_release_leaves_the_must_have_unreleased(world, run):
+    sha = released(world, "cli/v2", {"src/stream.py": STREAM_PY})
+    session = fits(sha) | {"release": "cli/v2"}
+
+    code, out, err = run("check", stdin=verdict(session))
+
+    assert code == 0
+    assert out.splitlines()[0] == "Not released yet: acme/captions"
+    assert "  unreleased Runs locally: Shown. (not in the latest release, cli/v2)\n" in out
+    assert "  met      Timestamps while speaking: Shown.\n" in out
+    assert err == (
+        "acme/captions, must-have 2 (Runs locally): examples/live demo.py: not found at "
+        "refs/tags/cli/v2, so it is unreleased. The release may word it differently: look with "
+        "gitdig read acme/captions@cli/v2 'examples/live demo.py' --find '...' and quote the line "
+        "from there, or leave it unreleased.\n"
+    )
+    tagged = [r.url.path for r in world.sent("raw.githubusercontent.com") if "/refs/" in r.url.path]
+    assert sorted(tagged) == [
+        "/acme/captions/refs/tags/cli/v2/examples/live demo.py",
+        "/acme/captions/refs/tags/cli/v2/src/stream.py",
+    ]
+
+
+def test_an_empty_release_is_not_compared(world, run):
+    sha = released(world)
+
+    code, out, err = run("check", stdin=verdict(fits(sha)))
+
+    assert code == 0
+    assert out.splitlines()[0] == "Fits: acme/captions"
+    assert "  met      Timestamps while speaking: Shown.\n" in out
+    assert "release" not in out
+    assert err == ""
+    fetched = [r.url.path for r in world.sent("raw.githubusercontent.com")]
+    assert fetched == [
+        f"/acme/captions/{sha}/src/stream.py",
+        f"/acme/captions/{sha}/examples/live demo.py",
+    ]
+
+
+def test_three_projects_side_by_side(world, run):
+    sha = released(world)
+    other = world.add_repo(
+        "acme/other", {"main.py": "live_timestamps()\nrun_offline()\nread(sys.stdin)\n"}
+    )
+    slow = world.add_repo("acme/slow", {"README.md": "# slow\nCaptions after a pause.\nLocal.\n"})
+    session = {
+        "must_haves": [*NEEDS, "Reads audio | pipes"],
+        "repositories": [
+            answer(
+                "acme/slow",
+                slow,
+                claim(1, "unmet", "README.md", "Captions after a pause.", "After a pause."),
+                claim(2, "met", "README.md", "Local."),
+                claim(3, "unknown", reason="Not shown."),
+            ),
+            answer(
+                "acme/captions",
+                sha,
+                *fits(sha)["checks"],
+                claim(3, "met", "src/stream.py", "import sys"),
+                release="v1.8.2",
+            ),
+            answer(
+                "acme/other",
+                other,
+                claim(1, "met", "main.py", "live_timestamps()"),
+                claim(2, "met", "main.py", "run_offline()"),
+                claim(3, "met", "main.py", "read(sys.stdin)"),
+            ),
+        ],
+    }
+
+    code, out, err = run("check", stdin=session)
+
+    assert code == 0
+    blob = "https://github.com/acme/{}/blob/{}/{}#L{}-L{}"
+    assert out == (
+        "Fits: acme/other\n"
+        "https://github.com/acme/other\n"
+        "Live captions in the terminal.\n"
+        "\n"
+        "| Must-have | acme/other | acme/captions | acme/slow |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Timestamps while speaking | met | unreleased | unmet |\n"
+        "| Runs locally | met | met | met |\n"
+        "| Reads audio \\| pipes | met | met | unknown |\n"
+        "| Verdict | Fits | Not released yet | Does not fit |\n"
+        "\n"
+        "Kind: app\n"
+        "Catch: Needs a microphone.\n"
+        "Start: Run captions --live\n"
+        "\n"
+        "Must-haves:\n"
+        "  met      Timestamps while speaking: Shown.\n"
+        f"           {blob.format('other', other, 'main.py', 1, 1)}\n"
+        "  met      Runs locally: Shown.\n"
+        f"           {blob.format('other', other, 'main.py', 2, 2)}\n"
+        "  met      Reads audio | pipes: Shown.\n"
+        f"           {blob.format('other', other, 'main.py', 3, 3)}\n"
+        "\n"
+        "Also read:\n"
+        "  acme/captions: Not released yet. Live captions in the terminal.\n"
+        "    unreleased Timestamps while speaking: Shown. (not in the latest release, v1.8.2)\n"
+        f"             {blob.format('captions', sha, 'src/stream.py', 4, 5)}\n"
+        "    met      Runs locally: Shown.\n"
+        f"             {blob.format('captions', sha, 'examples/live%20demo.py', 1, 1)}\n"
+        "    met      Reads audio | pipes: Shown.\n"
+        f"             {blob.format('captions', sha, 'src/stream.py', 1, 1)}\n"
+        "  acme/slow: Does not fit. Live captions in the terminal.\n"
+        "    unmet    Timestamps while speaking: After a pause. (documentation says so)\n"
+        f"             {blob.format('slow', slow, 'README.md?plain=1', 2, 2)}\n"
+        "    met      Runs locally: Shown. (documentation says so)\n"
+        f"             {blob.format('slow', slow, 'README.md?plain=1', 3, 3)}\n"
+        "    unknown  Reads audio | pipes: Not shown.\n"
+    )
+    assert err.startswith("acme/captions, must-have 1 (Timestamps while speaking): ")
+
+
+def test_one_project_has_no_table(world, captions, run):
+    _, out, _ = run("check", stdin=verdict(fits(captions)))
+
+    assert "| Must-have |" not in out
+
+
+def test_fits_without_names_the_one_must_have_in_the_way(world, run):
+    a = world.add_repo("acme/a", {"a.py": "segments_only()\nrun_local()\n"})
+    b = world.add_repo("acme/b", {"README.md": "# b\nNo timestamps.\nRuns offline.\n"})
+    blocked = claim(1, "unmet", "README.md", "No timestamps.", "Not live.")
+
+    def check(*answers: dict) -> str:
+        code, out, _ = run("check", stdin=verdict(*answers))
+        assert code == 0
+        return out
+
+    # The closest has one must-have in the way.
+    closest = answer(
+        "acme/a",
+        a,
+        claim(1, "unmet", "a.py", "segments_only()"),
+        claim(2, "met", "a.py", "run_local()"),
+    )
+    out = check(closest)
+    assert out.splitlines()[:5] == [
+        "Nothing gitdig read fits. Closest: acme/a",
+        "https://github.com/acme/a",
+        "Live captions in the terminal.",
+        "",
+        'Fits without "Timestamps while speaking": acme/a. Not applied; ask first.',
+    ]
+    # The closest has two; the next in ranked order has one.
+    two = answer("acme/a", a, claim(1, "unmet", "a.py", "segments_only()"), claim(2, "unknown"))
+    out = check(answer("acme/b", b, blocked, claim(2, "met", "README.md", "Runs offline.")), two)
+    assert out.splitlines()[0] == "Nothing gitdig read fits. Closest: acme/a"
+    assert 'Fits without "Timestamps while speaking": acme/b. Not applied; ask first.\n' in out
+    # None has exactly one.
+    out = check(answer("acme/b", b, blocked, claim(2, "unknown")), two)
+    assert "Fits without" not in out
+
+
+def test_a_popular_readme_does_not_beat_quoted_code(world, captions, run):
+    popular = world.add_repo(
+        "big/popular",
+        {"README.md": "# popular\n**Blazing fast** live timestamps.\n100% local, always.\n"},
+        stargazers_count=90_000,
+    )
+    polished = answer(
+        "big/popular",
+        popular,
+        claim(1, "met", "README.md", "**Blazing fast** live timestamps."),
+        claim(2, "met", "README.md", "100% local, always."),
+    )
+
+    _, out, _ = run("check", stdin=verdict(polished, fits(captions)))
+    assert out.splitlines()[0] == "Fits: acme/captions"
+    assert "  big/popular: Fits by its documentation only. Live captions" in out
+
+    # The same verdict and unmet count: fewer must-haves on documentation comes first.
+    polished["checks"][1] = claim(2, "unknown")
+    code_quoted = fits(captions)
+    code_quoted["checks"][1] = claim(2, "unknown")
+    _, out, _ = run("check", stdin=verdict(polished, code_quoted))
+    assert out.splitlines()[0] == "Needs checking: acme/captions"
+    assert "  big/popular: Needs checking. " in out
 
 
 def _first(session: dict) -> dict:
@@ -222,6 +486,11 @@ def _first(session: dict) -> dict:
         (
             lambda v: _first(v)["checks"][1].update(qoute="x"),
             "repositories[0].checks[1].qoute is not a field; expected only number, status, reason, path, quote.",
+        ),
+        (lambda v: _first(v).pop("release"), "repositories[0].release is missing."),
+        (
+            lambda v: _first(v).update(release="../main"),
+            'repositories[0].release is "../main"; expected the latest release tag',
         ),
     ],
 )
@@ -483,10 +752,13 @@ def says(text: str, *evidence: dict) -> dict:
     return {"says": text, "evidence": list(evidence)}
 
 
-def alternative(name: str, sha: str, better: str, gain: dict, **claims: dict) -> dict:
+def alternative(
+    name: str, sha: str, better: str, gain: dict, release: str = "", **claims: dict
+) -> dict:
     return {
         "name": name,
         "revision": sha,
+        "release": release,
         "kind": "app",
         "gets": "Captions word by word.",
         "start": "Run instant --live",
@@ -703,6 +975,50 @@ def test_not_better_beside_needs_checking_is_not_keep(world, captions, rivals, r
     ]
 
 
+def test_a_gain_missing_from_the_alternatives_release_needs_checking(world, captions, run):
+    readme = "# instant\nShows each word as it is heard.\nNo speaker names yet.\nNeeds a GPU.\n"
+    instant = world.add_repo(
+        "acme/instant",
+        {
+            "src/live.py": "def live(audio):\n    for word in listen(audio):\n        print(word, flush=True)\n",
+            "README.md": readme,
+        },
+        release={
+            "tag": "v0.9.0",
+            "date": "2026-09-01",
+            "files": {
+                "src/live.py": "def live(audio):\n    return listen(audio)\n",
+                "README.md": readme,
+            },
+        },
+    )
+    session = better(instant) | {"release": "v0.9.0"}
+
+    code, out, err = run("check", stdin=comparison(captions, session))
+
+    assert code == 0
+    assert out.splitlines()[0] == "Not enough evidence to switch from acme/captions."
+    assert (
+        "acme/instant (app): Needs checking. Captions word by word.\n"
+        "https://github.com/acme/instant\n"
+        "Gain: Prints each word as it is heard, not each segment. (not in the latest release, v0.9.0)\n"
+        f"  https://github.com/acme/instant/blob/{instant}/src/live.py#L2-L3\n"
+        f"  https://github.com/acme/captions/blob/{captions}/src/stream.py#L4-L4\n"
+        "Loss: No speaker names.\n" in out
+    )
+    assert err == (
+        "acme/instant, gain of acme/instant (Prints each word as it is heard, not each segment.): "
+        "quote not found in src/live.py at v0.9.0, so the gain is unreleased. The release may word "
+        "it differently: look with gitdig read acme/instant@v0.9.0 src/live.py --find '...' and "
+        "quote the line from there, or leave it unreleased.\n"
+    )
+    tagged = {r.url.path for r in world.sent("raw.githubusercontent.com") if "/refs/" in r.url.path}
+    assert tagged == {
+        "/acme/instant/refs/tags/v0.9.0/src/live.py",
+        "/acme/instant/refs/tags/v0.9.0/README.md",
+    }
+
+
 def _alt(session: dict, index: int) -> dict:
     return session["alternatives"][index]
 
@@ -736,6 +1052,11 @@ def _alt(session: dict, index: int) -> dict:
         (
             lambda v: v.update(alternatives=v["alternatives"] * 2),
             "expected a list of one to three alternatives.",
+        ),
+        (lambda v: _alt(v, 1).pop("release"), "alternatives[1].release is missing."),
+        (
+            lambda v: v["current"].update(release="v1.0"),
+            "current.release is not a field; expected only name, revision, kind, gets.",
         ),
     ],
 )

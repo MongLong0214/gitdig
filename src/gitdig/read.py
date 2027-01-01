@@ -8,7 +8,7 @@ import shlex
 from collections.abc import Callable
 
 from gitdig.github import GitHub, GitHubError, Problem, Unreadable, path_list
-from gitdig.verdict import NAME, REVISION, clean, one_line
+from gitdig.verdict import NAME, REVISION, TAG, clean, one_line
 
 Say = Callable[[str], None]
 
@@ -20,6 +20,8 @@ TARGET = re.compile(
     r"(?:@([\w.-]+))?(?:[/?#].*)?",
     re.ASCII,
 )
+# OWNER/NAME@REVISION, where the revision can be a release tag such as cli/v2, jan@1.2 or v1.0+build.
+TAGGED = re.compile(rf"([A-Za-z0-9-]+)/([\w.-]+?)(?:\.git)?@({TAG.pattern})", re.ASCII)
 RANGE = re.compile(r"(.+):(\d+)-(\d+)")
 
 
@@ -75,7 +77,7 @@ def _license(item: dict) -> str:
 
 def target(text: str) -> tuple[str, str | None]:
     """OWNER/NAME and the revision after @, from OWNER/NAME[@REVISION] or a github.com link."""
-    match = TARGET.fullmatch(text.strip())
+    match = TAGGED.fullmatch(text.strip()) or TARGET.fullmatch(text.strip())
     if not match:
         raise Problem(
             f'"{text}" is not OWNER/NAME, OWNER/NAME@REVISION or https://github.com/OWNER/NAME.'
@@ -107,12 +109,16 @@ def front(github: GitHub, repo: str, say: Say) -> str:
 
     page = Page(f"{name}@{sha}", [readme, "/"])
     parent = (record.get("parent") or {}).get("full_name")
+    release = github.release(name)
     facts = [
         f"name: {name}",
         f"revision: {sha} (default branch {branch})",
         f"description: {record.get('description') or 'none'}",
         f"license: {_license(record)}",
         f"last push: {(record.get('pushed_at') or '?')[:10]}",
+        f"latest release: {release['tag_name']} ({(release.get('published_at') or '?')[:10]})"
+        if release
+        else "latest release: none",
         f"archived: {'yes' if record.get('archived') else 'no'}",
         f"fork of: {parent}" if parent else "fork of: not a fork",
     ]
@@ -161,6 +167,12 @@ def files(
     wanted = [_spec(spec) for spec in specs]
     pattern = _pattern(find) if find is not None else None
     page = Page(f"{repo}@{revision}", specs, find)
+    # A revision with a slash is read as a release tag: refs/tags/ says where the tag name ends.
+    ref = (
+        f"refs/tags/{revision}"
+        if "/" in revision and not revision.startswith("refs/")
+        else revision
+    )
     tree: list[str] | None = None
     for index, (spec, path, first, last) in enumerate(wanted):
         if path.endswith("/"):
@@ -180,7 +192,7 @@ def files(
                     continue
         else:
             try:
-                lines = _lines(github.file(repo, revision, path))
+                lines = _lines(github.file(repo, ref, path))
             except Unreadable as error:
                 say(str(error))
                 continue
@@ -347,5 +359,6 @@ class Page:
         parts = self.parts
         if self.next:
             specs = " ".join(shlex.quote(spec) for spec in self.next)
-            parts = [*parts, f"Next: gitdig read {self.target} {specs}{self.suffix}"]
+            target = shlex.quote(self.target)
+            parts = [*parts, f"Next: gitdig read {target} {specs}{self.suffix}"]
         return "\n".join(parts)
