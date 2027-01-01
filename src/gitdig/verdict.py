@@ -1,6 +1,7 @@
 """gitdig check: the session's verdict, with every quote found in the source before it gets a link.
 The session reads and judges; this program fetches the cited files, checks the quotes and decides.
-For a field the person explores, the input is a topic and up to five jobs with one project each."""
+For a field the person explores, the input is a topic and up to five jobs with one project each.
+For a tool the person uses, the input is that tool and up to three alternatives to compare."""
 
 import json
 import re
@@ -16,6 +17,8 @@ Say = Callable[[str], None]
 
 FITS, NEEDS_CHECKING, DOES_NOT_FIT = "Fits", "Needs checking", "Does not fit"
 RANK = {FITS: 0, NEEDS_CHECKING: 1, DOES_NOT_FIT: 2}
+BETTER, NOT_BETTER = "Better", "Not better"
+COMPARED = {BETTER: 0, NEEDS_CHECKING: 1, NOT_BETTER: 2}
 NAME = re.compile(r"[A-Za-z0-9-]+/[\w.-]+", re.ASCII)
 REVISION = re.compile(r"[0-9a-f]{40}")
 DOCUMENTATION = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt")
@@ -49,6 +52,8 @@ class Result:
 def check(github: GitHub, data: object, say: Say) -> str:
     if isinstance(data, dict) and "topic" in data:
         return _explore(github, data, say)
+    if isinstance(data, dict) and "current" in data:
+        return _compare(github, data, say)
     must_haves, answers = parse(data)
     results = []
     for answer in answers:
@@ -113,6 +118,30 @@ JOB = {
     "path": SAYS,
     "quote": SAYS,
 }
+CLAIMS = ("gain", "loss", "blocker")
+COMPARISON = {
+    "current": None,
+    "reason": SAYS,
+    "alternatives": (
+        lambda v: isinstance(v, list) and 1 <= len(v) <= 3,
+        "a list of one to three alternatives",
+    ),
+}
+CURRENT = {key: REPOSITORY[key] for key in ("name", "revision", "kind", "gets")}
+ALTERNATIVE = {
+    **{key: REPOSITORY[key] for key in ("name", "revision", "kind", "gets", "start")},
+    "better": (lambda v: v in ("yes", "no", "unknown"), '"yes", "no" or "unknown"'),
+    **dict.fromkeys(CLAIMS),
+}
+CLAIM = {
+    "says": SAYS,
+    "evidence": (lambda v: isinstance(v, list) and len(v) <= 2, "a list of zero to two quotes"),
+}
+EVIDENCE = {
+    "of": (lambda v: v in ("current", "alternative"), '"current" or "alternative"'),
+    "path": SAYS,
+    "quote": SAYS,
+}
 
 
 def parse(data: object) -> tuple[list[str], list[dict]]:
@@ -162,6 +191,24 @@ def parse_exploration(data: object) -> tuple[str, list[dict]]:
         if first != index:
             raise _refuse(f"{where}.name", job["name"], f"a different project from jobs[{first}]")
     return data["topic"], data["jobs"]
+
+
+def parse_comparison(data: object) -> tuple[str, dict, list[dict]]:
+    """The tool in use and its alternatives, each project used once, or a Problem like parse's."""
+    data = _fields(data, "the input", COMPARISON)
+    current = _fields(data["current"], "current", CURRENT)
+    names = {current["name"].lower(): "current"}
+    for index, alternative in enumerate(data["alternatives"]):
+        where = f"alternatives[{index}]"
+        _fields(alternative, where, ALTERNATIVE)
+        for key in CLAIMS:
+            _fields(alternative[key], f"{where}.{key}", CLAIM)
+            for position, evidence in enumerate(alternative[key]["evidence"]):
+                _fields(evidence, f"{where}.{key}.evidence[{position}]", EVIDENCE)
+        first = names.setdefault(alternative["name"].lower(), where)
+        if first != where:
+            raise _refuse(f"{where}.name", alternative["name"], f"a different project from {first}")
+    return data["reason"], current, data["alternatives"]
 
 
 def _fields(value: object, where: str, spec: dict, optional: tuple[str, ...] = ()) -> dict:
@@ -349,6 +396,82 @@ def _explore(github: GitHub, data: object, say: Say) -> str:
     if unconfirmed:
         lines += ["", "Not confirmed in the source, so not recommended:", *unconfirmed]
     return "\n".join(lines)
+
+
+# A tool the person uses, compared with alternatives
+
+
+def _compare(github: GitHub, data: object, say: Say) -> str:
+    """The tool in use as the baseline, then each alternative, decided by its confirmed gain."""
+    reason, current, alternatives = parse_comparison(data)
+
+    def cited(alternative: dict, side: str) -> list[str]:
+        claims = [alternative[key] for key in CLAIMS]
+        return [e["path"] for claim in claims for e in claim["evidence"] if e["of"] == side]
+
+    paths = [path for alternative in alternatives for path in cited(alternative, "current")]
+    base = _fetch(github, current["name"], current["revision"], paths)
+    weighed = []
+    for alternative in alternatives:
+        repo = _fetch(
+            github, alternative["name"], alternative["revision"], cited(alternative, "alternative")
+        )
+        weighed.append(_weigh({"current": base, "alternative": repo}, alternative, say))
+    verdicts = [verdict for verdict, _ in weighed]
+    if BETTER in verdicts:
+        best = alternatives[verdicts.index(BETTER)]["name"]
+        headline = f"Better for this than {base.name}: {best}"
+    elif set(verdicts) == {NOT_BETTER}:
+        headline = f"Keep {base.name}: nothing gitdig read is better for this."
+    else:
+        headline = f"Not enough evidence to switch from {base.name}."
+    lines = [
+        headline,
+        f"Reason: {one_line(reason)}",
+        f"You use: {base.name} ({current['kind']}): {one_line(current['gets'])}",
+    ]
+    for _, block in sorted(weighed, key=lambda pair: COMPARED[pair[0]]):
+        lines += block
+    return "\n".join(lines)
+
+
+def _weigh(repos: dict[str, Repo], alternative: dict, say: Say) -> tuple[str, list[str]]:
+    """The alternative's verdict and its lines. It is better only when its own source shows the gain."""
+    repo, verdict, body = repos["alternative"], NEEDS_CHECKING, []
+    for key in CLAIMS:
+        claim, found, links = alternative[key], True, []
+        for evidence in claim["evidence"]:
+            source = repos[evidence["of"]]
+            link, documentation = _cite(source, evidence["path"], evidence["quote"])
+            if link:
+                links.append(f"  {link}{' (documentation says so)' if documentation else ''}")
+                continue
+            found = False
+            why = _why(source, evidence["path"], f"the {key} is not confirmed")
+            say(f"{source.name}, {key} of {repo.name} ({one_line(claim['says'])}): {why}")
+        confirmed = found and bool(claim["evidence"])
+        mark = "" if confirmed else " (not confirmed in the source)"
+        label = "Why" if key == "gain" and alternative["better"] != "yes" else key.capitalize()
+        body += [f"{label}: {one_line(claim['says'])}{mark}", *links]
+        if key == "gain" and confirmed:
+            sides = {evidence["of"] for evidence in claim["evidence"]}
+            if "current" not in sides:
+                body.append(
+                    f"  Not shown in the source of {repos['current'].name}: how it compares."
+                )
+            if (
+                alternative["better"] == "no"
+            ):  # The tool in use may already do it: one side is enough.
+                verdict = NOT_BETTER
+            elif alternative["better"] == "yes" and "alternative" in sides:
+                verdict = BETTER
+    return verdict, [
+        "",
+        f"{repo.name} ({alternative['kind']}): {verdict}. {one_line(alternative['gets'])}",
+        f"https://github.com/{repo.name}",
+        *body,
+        f"Start: {one_line(alternative['start'])}",
+    ]
 
 
 def clean(text: str) -> str:
