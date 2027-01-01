@@ -28,6 +28,8 @@ Then ask, in any language:
 
 You get one verdict: what fits, its biggest catch, how to start, and links to the source lines gitdig checked. It flags what it couldn’t verify and doesn’t run the recommended apps. Then change your mind in the same conversation: “it also has to be free for commercial use”.
 
+**Nothing particular in mind?** Type just `/gitdig` or `$gitdig` and pick a field such as Audio & Music, or name any topic of your own. You get up to five different things you can do, with one project for each. Pick one to compare alternatives.
+
 **Who does what.** Your session thinks, on the plan you already pay for. gitdig searches GitHub, reads the source at a fixed revision and prints a link only after finding the quoted text in that file. It calls no model and reads no credentials of either tool.
 
 - `gitdig setup` writes one skill file for each tool you have: `~/.claude/skills/gitdig` and `~/.agents/skills/gitdig`. Delete those folders and run `uv tool uninstall gitdig` to remove it.
@@ -35,11 +37,10 @@ You get one verdict: what fits, its biggest catch, how to start, and links to th
 - If you reach GitHub’s limit for signed-out use, start your session with `GITHUB_TOKEN=$(gh auth token)` set.
 - From a clone: `uv sync`, then `uv run gitdig --help`. Tests: `uv run pytest`.
 
-Not built yet: browsing categories, saving, following and running on a local model without Codex or Claude Code.
+Not built yet: saving, following and running on a local model without Codex or Claude Code.
 
 ## What we’re building
 
-- **Explore a field.** Find different things you can do, not five variations of the same tool. Any topic works as a starting point, even if it isn’t listed.
 - **Make a choice.** Paste a GitHub link to find alternatives. See what you gain, what you lose and which requirements your machine meets.
 - **Follow a question.** Save a project for later, or follow the problem to find out when a release changes the answer.
 
