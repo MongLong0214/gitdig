@@ -2,15 +2,22 @@
 
 **Discover open source you didn’t know to search for.**
 
-Ask a question that stars can’t answer:
+Ask in the Codex or Claude Code session you already have:
 
-> Can I get timestamped captions while someone is still talking?
+> **$gitdig Can I get timestamped captions while someone is still talking?**
+>
+> Yes. **[WhisperLiveKit](https://github.com/QuentinFuxa/WhisperLiveKit)** supports timestamped captions while someone is still speaking.
+>
+> | Requirement | Verified in source |
+> |---|---|
+> | Captions during speech | ✅ [Displays provisional text in real time](https://github.com/QuentinFuxa/WhisperLiveKit/blob/250377055fc1efe4a25b7b7037f8a25ea7467244/whisperlivekit/web/live_transcription.js#L476-L478) |
+> | Live timestamps | ✅ [Displays start and end times for each caption line](https://github.com/QuentinFuxa/WhisperLiveKit/blob/250377055fc1efe4a25b7b7037f8a25ea7467244/whisperlivekit/web/live_transcription.js#L490-L491) |
+>
+> **The catch:** The first provisional words may appear before their timestamps are available.
 
-**The catch is one flag.** In the `whisper.cpp` microphone example, the default mode updates a line as you speak but leaves out timestamps. Switch to `--step 0` and you get timestamps, but the example waits for a pause. Neither mode gives you both out of the box.
+*A real answer from Codex on a fresh install, January 1, 2027, shortened. We also asked it to answer in English. gitdig found the linked lines in the source. It did not run the app.*
 
-[Read the switch in the source](https://github.com/ggml-org/whisper.cpp/blob/c331e9ca30b539cb5104150cabd654b6d6cd011c/examples/stream/stream.cpp#L132-L142) · [Compare the two outputs](https://github.com/ggml-org/whisper.cpp/blob/c331e9ca30b539cb5104150cabd654b6d6cd011c/examples/stream/README.md#output-format)
-
-*Hand-checked example, not a live result. Gitdig is in development.*
+**GitHub search can find it too, if you know to type “streaming asr”.** The question itself returns nothing. “Live captions” and “realtime speech to text” leave it out of their first ten results. [How we compared](#compared-with-github-search)
 
 ## Try it
 
@@ -40,6 +47,19 @@ You get one verdict: what fits, its biggest catch, how to start, and links to th
 - From a clone: `uv sync`, then `uv run gitdig --help`. Tests: `uv run pytest`.
 
 Not built yet: saving, following and running on a local model without Codex or Claude Code.
+
+## Compared with GitHub search
+
+One question, the captions one above, on January 1, 2027. We looked at the first ten repositories GitHub returned for each search.
+
+| You type | What comes back |
+|---|---|
+| The whole question | Nothing |
+| `live captions`, `timestamped captions`, `real time captions timestamps` | No WhisperLiveKit. `live captions` does show caption apps that gitdig did not read, such as [LiveCaptions](https://github.com/abb128/LiveCaptions) for Linux and [AirTranslate](https://github.com/himomohi/AirTranslate) for Mac |
+| `realtime speech to text` | No WhisperLiveKit. [RealtimeSTT](https://github.com/KoljaB/RealtimeSTT) is there, but its [live text callback](https://github.com/KoljaB/RealtimeSTT/blob/4eacc9ea4352c54a4b011b7d1d383ed3413d2808/docs/configuration.md?plain=1#L141) is documented as receiving text only |
+| `streaming asr` | WhisperLiveKit, second |
+
+This is one question on one day, not a benchmark. gitdig uses the same GitHub search with better words, then reads at most three projects, so it can miss good ones. In Claude Code the same question also gave WhisperLiveKit, and left RealtimeSTT as “needs checking”.
 
 ## What we’re building
 
