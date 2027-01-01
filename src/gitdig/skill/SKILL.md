@@ -65,8 +65,9 @@ The project they use is the baseline, never a suggestion.
 1. Read it first, and the files that show what it does and what using it takes. If the link cannot be
    read, pass on what gitdig said and ask for a corrected link or a sentence on what the tool does. Do
    not guess from its name, and search nothing until they answer.
-2. The reason is theirs, in their words. Given a link alone, compare on the biggest catch in its source
-   that none of its own options solves, and say that you chose it.
+2. The reason is theirs, in their words. Given a link alone, the reason is its main job, as most people
+   use it: would they be better off moving? Do not pick a side feature to compare on. Something that
+   only some people need is a `no` whose `gain` names who it is for.
 3. Search for its job as in step 2 below, and read up to three projects that do the same job. Look for
    what each does better for the reason, what the person would lose, and what blocks moving: file
    formats, settings, plugins, platform, license.
