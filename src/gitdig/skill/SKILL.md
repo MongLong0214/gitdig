@@ -91,7 +91,8 @@ The project they use is the baseline, never a suggestion.
    - `better` is your advice for this reason, because the headline repeats it. `yes`: the source shows a
      gain worth the loss and the move. `no`: the source shows there is none, or that an option of the tool
      they use already gives it. `unknown`: the source does not settle it.
-   - `gain` says what decides that, also when the answer is `no`. Quote both projects where you can.
+   - `gain` says what decides that, also when the answer is `no`. Quote both projects
+     where you can, with at most two quotes for each claim.
    - A feature that is missing has no line to quote. Quote where the other project has it.
 
 5. Lead with the printed headline. For each alternative give the gain, loss and blocker with their links,
