@@ -319,7 +319,8 @@ def test_a_quote_gone_at_a_new_commit_is_to_judge_and_one_still_there_is_not(wor
     assert out == (
         f"{TO_JUDGE}  acme/instant\n"
         f'    {ONE}: judge again: "Timestamps while speaking" (unmet): quote not found in '
-        f"README.md at {OTHER}\n"
+        f"README.md at {OTHER}. It was judged 2026-12-30 from https://github.com/acme/instant/blob/"
+        f"{shas['acme/instant']}/README.md?plain=1#L2-L2\n"
         "Nothing else changed since 2026-12-30.\n"
     )
     assert instant_sha != OTHER
@@ -793,3 +794,74 @@ def test_a_question_about_one_project_needs_no_queries(world, shas, run, isolate
     run("follow", stdin=question(captions(shas)))
     run("follow", stdin=alone)
     assert stored(isolated)["queries"] == ["live captions"]
+
+
+@pytest.mark.parametrize("cut", ["limit", "cancel"])
+def test_a_refresh_that_was_cut_off_goes_on_with_what_is_left(
+    cut, world, shas, run, clock, isolated
+):
+    run("follow", stdin=question(captions(shas), queries=("one", "two")))
+    run("follow", stdin=field(queries=("three", "four")))
+    clock("2026-12-31T09:00:00Z")
+    world.add_repo("acme/one", {}, description="one", created_at="2026-12-31T01:00:00Z")
+    limited = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800000000"}
+
+    def searches() -> list[str]:
+        sent = world.sent("api.github.com", "/search")
+        return [request.url.params["q"].split()[0] for request in sent]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/search/repositories" and len(searches()) > 3:
+            if cut == "cancel":
+                raise KeyboardInterrupt
+            return httpx.Response(403, headers=limited)
+        return world.answer(request)
+
+    world.override = answer
+    world.requests.clear()
+    code, _, _ = run("news")
+
+    assert code == (130 if cut == "cancel" else 0)
+    assert searches() == ["one", "two", "three", "four"]
+    assert stored(isolated, 1)["refreshed"] == "2026-12-31T09:00:00Z"
+    assert stored(isolated, 2)["refreshed"] == "2026-12-30T09:00:00Z"
+    assert [w["name"] for w in stored(isolated, 1)["waiting"]] == ["acme/one"]
+
+    # Two minutes later only the one search that is left is made, and nothing found is lost.
+    world.override = None
+    world.requests.clear()
+    clock("2026-12-31T09:02:00Z")
+    code, out, _ = run("news")
+
+    assert code == 0
+    assert searches() == ["four"]
+    assert not world.sent("github.com")
+    assert "acme/one" in out
+    assert "Not fully checked" not in out
+    assert stored(isolated, 2)["refreshed"] == "2026-12-31T09:00:00Z"
+    assert "unfinished" not in stored(isolated, 2)
+
+    # Once it is complete, the next one asks for everything again.
+    world.requests.clear()
+    clock("2026-12-31T09:05:00Z")
+    run("news")
+    assert searches() == ["one", "two", "three", "four"]
+
+
+def test_what_was_checked_over_an_hour_ago_is_checked_again(world, shas, run, clock):
+    run("follow", stdin=question(captions(shas), queries=("one", "two")))
+    clock("2026-12-31T09:00:00Z")
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("q", "").startswith("two"):
+            return httpx.Response(500)
+        return world.answer(request)
+
+    world.override = answer
+    run("news")
+    world.override = None
+    world.requests.clear()
+    clock("2026-12-31T10:01:00Z")
+    run("news")
+
+    assert len(world.sent("api.github.com", "/search")) == 2
