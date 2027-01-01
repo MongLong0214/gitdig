@@ -165,6 +165,8 @@ EOF
 
 - `status`: `met` when the files show it, `unmet` when they show the opposite, `unknown` when they do
   not settle it. Never stretch a quote to reach `met`.
+- When they ask for an app to install or open, a command line tool, a script or a demo page does not meet
+  that, however well it does the job.
 - `quote`: one or a few consecutive lines copied exactly from what `gitdig read` printed.
 - `kind`: `app` (people run it), `library` (code to build on), `resource` (files used as they
   are, such as a font or dataset) or `demo` (an example or prototype).

@@ -79,7 +79,7 @@ One question, the captions one above, on January 1, 2027. We looked at the first
 | `realtime speech to text` | No WhisperLiveKit. [RealtimeSTT](https://github.com/KoljaB/RealtimeSTT) is there, but its [live text callback](https://github.com/KoljaB/RealtimeSTT/blob/4eacc9ea4352c54a4b011b7d1d383ed3413d2808/docs/configuration.md?plain=1#L141) is documented as receiving text only |
 | `streaming asr` | WhisperLiveKit, second |
 
-This is one question on one day, not a benchmark. gitdig uses the same GitHub search with better words, then reads at most three projects, so it can miss good ones. In Claude Code the same question also gave WhisperLiveKit, and left RealtimeSTT as “needs checking”.
+This is one question on one day, not a benchmark. [Four more tasks](docs/comparison.md) show what gitdig missed and got wrong, too. gitdig uses the same GitHub search with better words, then reads at most three projects, so it can miss good ones. In Claude Code the same question also gave WhisperLiveKit, and left RealtimeSTT as “needs checking”.
 
 ## What’s next
 
