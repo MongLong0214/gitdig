@@ -78,7 +78,8 @@ The project they use is the baseline, never a suggestion.
    {"current": {"name": "OWNER/NAME", "revision": "FULL REVISION FROM READ", "kind": "app",
       "gets": "what they get today"},
     "reason": "less setup",
-    "alternatives": [{"name": "OWNER/OTHER", "revision": "FULL REVISION FROM READ", "kind": "app",
+    "alternatives": [{"name": "OWNER/OTHER", "revision": "FULL REVISION FROM READ",
+      "release": "LATEST RELEASE FROM READ", "kind": "app",
       "gets": "what the person gets", "start": "how to start, from its own docs", "better": "yes",
       "gain": {"says": "one installer; today it takes Python and ffmpeg", "evidence": [
         {"of": "alternative", "path": "README.md", "quote": "copied exactly"},
@@ -126,9 +127,9 @@ gitdig read OWNER/NAME
 gitdig read OWNER/NAME@REVISION src/stream.py docs/install.md:40-120
 ```
 
-The first form prints the revision, README and file list. Then open the files that would prove or
-disprove the must-haves: the entry point, the implementation, examples, tests. A README's promise is
-weaker than the code that keeps it, so look in the code for at least the must-have that decides. Look
+The first form prints the revision, the latest release, README and file list. Then open the files that
+would prove or disprove the must-haves: the entry point, the implementation, examples, tests. A README's
+promise is weaker than the code that keeps it, so look in the code for at least the must-have that decides. Look
 for what would rule the project out, and for a note that its maintainers have moved to a successor; if
 they have, read the successor too.
 
@@ -150,7 +151,8 @@ Pass your judgement to the program. It finds each quote in the file, makes the l
 gitdig check <<'EOF'
 {"must_haves": ["No uploads", "Works on macOS"],
  "repositories": [{
-   "name": "OWNER/NAME", "revision": "FULL REVISION FROM READ", "kind": "app",
+   "name": "OWNER/NAME", "revision": "FULL REVISION FROM READ",
+   "release": "LATEST RELEASE FROM READ", "kind": "app",
    "gets": "what the person gets", "catch": "the biggest catch", "start": "how to start, from its own docs",
    "successor": "",
    "checks": [
@@ -164,21 +166,32 @@ EOF
 - `quote`: one or a few consecutive lines copied exactly from what `gitdig read` printed.
 - `kind`: `app` (people run it), `library` (code to build on), `resource` (files used as they
   are, such as a font or dataset) or `demo` (an example or prototype).
+- `release`: the latest release tag that `gitdig read` printed, or empty if it printed none.
 - `successor`: the project its maintainers say to use instead, or empty.
 - Judge every repository you read against every must-have, including the ones that fail.
 
 If it reports a quote it could not find, copy that quote again from the file or make it `unknown`.
 
+`unreleased` means the quoted line is in today's source but not in the latest release, which is what
+people install. The release may say it in other words, so look once with the command it prints:
+
+```sh
+gitdig read OWNER/NAME@RELEASE src/stream.py --find 'timestamps'
+```
+
+If the release has it, quote it from there and check again. If not, leave it, and tell the person it is
+not released yet. Never call it available.
+
 ## 5. Answer
 
 Give the printed verdict: every must-have with its status, reason and link, the catch, how to start,
-and the others you read. Lay it out to suit the conversation, but keep the statuses, the links and the
-note that something is only what the documentation says. Only the must-haves were checked against a
+the side-by-side table and the others you read. Lay it out to suit the conversation, but keep the
+statuses, the links and the note that something is only what the documentation says. Only the must-haves were checked against a
 quote; if you add anything else, say it was not checked. Use only the links it printed, never one you
 put together yourself.
 
-When nothing fits, say what is in the way and offer one condition that could change. Do not relax it
-yourself.
+When nothing fits, say what is in the way and offer one condition that could change: the one in the
+printed "Fits without" line, if there is one. Ask; do not relax it yourself.
 
 ## When the person changes a condition
 

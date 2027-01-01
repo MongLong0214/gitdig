@@ -99,6 +99,14 @@ class GitHub:
         _ensure_ok(response)
         return response.text.strip()
 
+    def release(self, repo: str) -> dict | None:
+        """The latest release, or None when the repository has none."""
+        response = self._api(f"/repos/{repo}/releases/latest")
+        if response.status_code == 404:
+            return None
+        _ensure_ok(response)
+        return response.json()
+
     def tree(self, repo: str, revision: str) -> tuple[list[str], bool]:
         """Paths of the readable files at this revision, and whether GitHub cut the list."""
         response = self._api(f"/repos/{repo}/git/trees/{quote(revision)}", {"recursive": "1"})
@@ -114,7 +122,7 @@ class GitHub:
         return paths, bool(body.get("truncated"))
 
     def file(self, repo: str, revision: str, path: str) -> str:
-        """The whole file text at this revision. Never sends the token."""
+        """The whole file text at this revision (or refs/tags/TAG). Never sends the token."""
         response = self.http.get(f"{RAW}/{repo}/{quote(revision)}/{quote(path)}")
         self._check(response)
         if response.status_code == 404:
