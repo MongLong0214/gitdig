@@ -67,7 +67,7 @@ class Result:
 
 def check(github: GitHub, data: object, say: Say) -> str:
     if isinstance(data, dict) and "topic" in data:
-        return _explore(github, data, say)
+        return explore(github, data, say)[0]
     if isinstance(data, dict) and "current" in data:
         return _compare(github, data, say)
     must_haves, answers, named = parse(data)
@@ -686,8 +686,9 @@ def _render(results: list[Result], header: str | None = None) -> str:
 # A field the person explores
 
 
-def _explore(github: GitHub, data: object, say: Say) -> str:
-    """The topic, then each job whose quote is found, numbered in the given order."""
+def explore(github: GitHub, data: object, say: Say) -> tuple[str, int]:
+    """The topic, then each job whose quote is found, numbered in the given order; and how many
+    were found."""
     topic, jobs = parse_exploration(data)
     lines, unconfirmed, number = [one_line(topic)], [], 0
     for job in jobs:
@@ -711,7 +712,7 @@ def _explore(github: GitHub, data: object, say: Say) -> str:
         lines += ["", "No project was confirmed in the source."]
     if unconfirmed:
         lines += ["", "Not confirmed in the source, so not recommended:", *unconfirmed]
-    return "\n".join(lines)
+    return "\n".join(lines), number
 
 
 # A tool the person uses, compared with alternatives
