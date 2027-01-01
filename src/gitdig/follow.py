@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 
 from gitdig import saved, verdict
-from gitdig.github import GitHub, GitHubError, Problem, Unreadable, _fits
+from gitdig.github import HOUR, GitHub, GitHubError, Problem, Unreadable, _fits
 from gitdig.read import BUDGET, NOTE, _tag
 from gitdig.saved import _count
 from gitdig.verdict import DOCUMENTATION, NAME, REVISION, TAG, UNRELEASED, Say, clean, one_line
@@ -131,13 +131,15 @@ def news(github: GitHub | None, say: Say) -> str:
     records = [pair for pair in _records(say) if pair[1]["followed"]]
     if not records:
         return f"Nothing is followed yet. To follow a question: {HOW}."
-    since, failed = max(record["refreshed"] for _, record in records)[:10], {}
+    since, failed = min(record["refreshed"] for _, record in records)[:10], {}
     if github:
         ask, started = _asker(), now()
-        for path, record in records:
-            if failures := _refresh(github, record, ask, started):
-                failed[record["number"]] = failures
-            saved._write(path, record)  # Also what a partial refresh found.
+        for path, record in _begin(records, started):
+            try:
+                if failures := _refresh(github, record, ask, started):
+                    failed[record["number"]] = failures
+            finally:
+                saved._write(path, record)  # Also what a partial or cancelled refresh found.
     text, printed = _report(records, failed, since, offline=github is None)
     for path, record in records:
         marked = [c for c in record["changes"] if id(c) in printed and not c["printed"]]
@@ -265,6 +267,7 @@ def _project(answer: dict, release: str, decided: str, claims: list[dict]) -> di
         "name": answer["name"],
         "revision": answer["revision"],
         "release": release,
+        "judged": now()[:10],
         "verdict": decided,
         "again": "",
         "claims": claims,
@@ -316,11 +319,38 @@ def _failure(error: Exception) -> str:
     return str(error).rstrip(".")
 
 
+def _begin(records: list, started: str) -> list:
+    """The questions to refresh, each marked unfinished until it is done. When an earlier refresh
+    was cut off within the hour, the ones it finished are left out: starting over would spend
+    GitHub's few searches a minute on the same questions and never reach the last."""
+    left = [r["unfinished"]["at"] for _, r in records if _unfinished(r, started)]
+    todo = [pair for pair in records if not left or pair[1]["refreshed"] < min(left)]
+    for path, record in todo:
+        if not _unfinished(record, started):
+            record["unfinished"] = {"at": min(left, default=started), "done": []}
+            saved._write(path, record)
+    return todo
+
+
+def _unfinished(record: dict, started: str) -> bool:
+    mark = record.get("unfinished")
+    if not _fits(mark, {"at": str, "done": [str]}):
+        return False
+    try:
+        age = datetime.fromisoformat(started) - datetime.fromisoformat(mark["at"])
+    except (ValueError, TypeError):
+        return False
+    return 0 <= age.total_seconds() < HOUR
+
+
 def _refresh(github: GitHub, record: dict, ask: Callable, started: str) -> list[str]:
     """Search again, then look every stored quote up at a new release or commit. What was found is
-    kept when a request fails; the last complete refresh moves only when none did."""
-    failures, seen = [], set(record["seen"])
+    kept when a request fails or the person stops it, and only the rest is asked next time. The
+    last complete refresh moves only when nothing is left, to when the refresh began."""
+    failures, seen, done = [], set(record["seen"]), record["unfinished"]["done"]
     for query in record["queries"]:
+        if f"search {query}" in done:
+            continue
         try:
             items = ask("search", query, lambda query=query: github.search(query))
         except Failed as error:
@@ -337,14 +367,18 @@ def _refresh(github: GitHub, record: dict, ask: Callable, started: str) -> list[
             record["waiting"].append(
                 {"name": name, "why": why, "description": description, "pushed": pushed}
             )
-    record["seen"] = sorted(seen)
+        record["seen"] = sorted(seen)
+        done.append(f"search {query}")
     for project in record["projects"]:
+        if project["name"] in done:
+            continue
         try:
             _examine(github, record, project, ask, started)
+            done.append(project["name"])
         except Failed as error:
             failures.append(f"{project['name']}: {error}")
     if not failures:
-        record["refreshed"] = started
+        record["refreshed"] = record.pop("unfinished")["at"]
     return failures
 
 
@@ -378,7 +412,9 @@ def _examine(github: GitHub, record: dict, project: dict, ask: Callable, started
         if span and claim["status"] == UNRELEASED:
             released.append((claim, verdict._link(verdict.Repo(name, at), path, span)))
         elif not span and claim["status"] != UNRELEASED:
-            gone.append(f"{which}: {why or f'quote not found in {path} at {at}'}")
+            old = f" It was judged {project['judged']} from" if "judged" in project else " It was"
+            missing = why or f"quote not found in {path} at {at}"
+            gone.append(f"{which}: {missing}.{old} {claim['link']}")
     if released:
         was = project["verdict"]
         for claim, link in released:
