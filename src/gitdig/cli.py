@@ -9,7 +9,7 @@ from importlib.metadata import version
 
 import httpx
 
-from gitdig import install, read, saved, verdict
+from gitdig import follow, install, read, saved, verdict
 from gitdig.github import GitHub, Problem
 from gitdig.verdict import clean
 
@@ -72,6 +72,24 @@ def parser() -> Parser:
     )
     remove.add_argument("name", metavar="OWNER/NAME")
     remove.add_argument("--undo", action="store_true", help="bring back what was removed")
+    commands.add_parser(
+        "follow",
+        help="follow a question: check a verdict given as JSON on stdin and keep it",
+        description="gitdig follow reads the JSON of gitdig check (must_haves or topic, where the "
+        'list of projects may be empty) plus "queries", one to five, and optionally "skipped", '
+        "names not worth reading. It is kept under ~/.gitdig/following.",
+    )
+    latest = commands.add_parser(
+        "news",
+        help="refresh every followed question and print what changed",
+        description="gitdig news searches again and looks each stored quote up in a new release, "
+        "then prints unread changes, what to judge and what could not be checked.",
+    )
+    latest.add_argument("--seen", action="store_true", help="mark the changes printed as read")
+    latest.add_argument("--offline", action="store_true", help="print what is kept, no refresh")
+    stop = commands.add_parser("unfollow", help="stop following a question; --undo follows again")
+    stop.add_argument("number", type=int, metavar="NUMBER")
+    stop.add_argument("--undo", action="store_true", help="follow it again")
     commands.add_parser("setup", help="install the gitdig skill for Claude Code and Codex")
     return top
 
@@ -92,7 +110,13 @@ def main(argv: list[str] | None = None, transport: httpx.BaseTransport | None = 
         if args.command == "unsave":
             show(saved.undo(args.name) if args.undo else saved.unsave(args.name))
             return 0
-        data = _stdin(args) if args.command in ("check", "save") else None
+        if args.command == "unfollow":
+            show(follow.unfollow(args.number, args.undo))
+            return 0
+        if args.command == "news" and (args.seen or args.offline):
+            show(follow.seen(say) if args.seen else follow.news(None, say))
+            return 0
+        data = _stdin(args) if args.command in ("check", "save", "follow") else None
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         headers = {"User-Agent": f"gitdig/{version('gitdig')}"}
         with httpx.Client(
@@ -125,6 +149,12 @@ def _run(args: argparse.Namespace, data: object, github: GitHub) -> int:
     if args.command == "save":
         show(saved.save(github, args.name, data, say))
         return 0
+    if args.command == "follow":
+        show(follow.follow(github, data, say))
+        return 0
+    if args.command == "news":
+        show(follow.news(github, say))
+        return 0
     repo, revision = read.target(args.target)
     if revision is None:
         if args.paths or args.find is not None:
@@ -143,7 +173,9 @@ def _run(args: argparse.Namespace, data: object, github: GitHub) -> int:
 
 
 def _stdin(args: argparse.Namespace) -> object:
-    command = "gitdig save OWNER/NAME" if args.command == "save" else "gitdig check"
+    command = {"save": "gitdig save OWNER/NAME", "follow": "gitdig follow"}.get(
+        args.command, "gitdig check"
+    )
     if sys.stdin.isatty():
         raise Problem(
             f"gitdig {args.command} reads the verdict as JSON on stdin: {command} < verdict.json"

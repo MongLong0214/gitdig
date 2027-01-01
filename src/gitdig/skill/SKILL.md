@@ -1,7 +1,7 @@
 ---
 name: gitdig
 description: Find open source on GitHub that does what someone needs, with each must-have checked in the project's source. Use when the person wants a tool, app or library for a job, an alternative to one they use, to know whether a project meets a condition, or to browse a field without a need in mind. Not for questions about the code in the current workspace.
-allowed-tools: Bash(gitdig search *) Bash(gitdig read *) Bash(gitdig check *) Bash(gitdig save *) Bash(gitdig saved) Bash(gitdig saved *) Bash(gitdig unsave *)
+allowed-tools: Bash(gitdig search *) Bash(gitdig read *) Bash(gitdig check *) Bash(gitdig save *) Bash(gitdig saved) Bash(gitdig saved *) Bash(gitdig unsave *) Bash(gitdig follow *) Bash(gitdig news) Bash(gitdig news *) Bash(gitdig unfollow *)
 ---
 
 # gitdig
@@ -19,6 +19,7 @@ your quotes. Take candidates and evidence only from it: not from memory, web sea
 - **A question about one project**, such as "does it work offline?": answer that first. Go to step 1 with
   the question as the must-have and read only that project. Offer alternatives after the answer.
 - **Saving, or something they saved:** go to "Save for later".
+- **Following a question, or what changed:** go to "Follow a question".
 - **Something they want done, or a condition:** go to step 1.
 
 Fields: Local AI, Agents & Automation, Developer Tools, Audio & Music, Image & Video, Data & Search, and
@@ -245,6 +246,40 @@ watches nothing. The same project saved for another reason keeps both.
   its date, and do not search or check again unless they ask. It says what was true then, not now.
 - `gitdig unsave OWNER/NAME` removes it. Tell them `gitdig unsave OWNER/NAME --undo` brings it back.
 - If a sandbox blocks writing to `~/.gitdig`, ask to run that one command with permission.
+
+## Follow a question
+
+Follow only when they ask, such as "tell me when something fits". It works for a question nothing fitted
+and for a topic. Nothing runs by itself: they see changes when they ask.
+
+**Start:** give `gitdig follow` the JSON you last gave `gitdig check`, with the queries you searched and
+the names in the results you left out because they do something else:
+
+```sh
+gitdig follow <<'EOF'
+{"must_haves": ["..."], "repositories": [{"...": "..."}],
+ "queries": ["vocal remover", "stem separation"], "skipped": ["OWNER/NAME"]}
+EOF
+```
+
+Leave `queries` out when the question is only about the project they named.
+
+Show the exact question and conditions it follows. A later change of condition does not edit it; follow the
+new question if they ask.
+
+**What changed?** Run `gitdig news`. It refreshes every followed question and prints:
+
+- **Changes** it confirmed itself, such as a feature that is now in a release. Show what was in the way,
+  what the release has now with its link, and what they can do. The date is when gitdig noticed, not when
+  it was released.
+- **To judge:** new repositories, and projects whose quoted line is gone. Read the likely ones as in step 3,
+  up to three for each question, and give `gitdig follow` the same question again with your judgement and
+  the ones you left out in `skipped`. Tell them only about those that now fit or no longer fit.
+- **Not fully checked:** say so and when to try again. It is not the same as nothing new.
+
+Say whether a project is newly released or only newly found. After you have shown the changes, run
+`gitdig news --seen`. `gitdig news --offline` shows what is followed and unread without refreshing, and
+`gitdig unfollow NUMBER` stops one; `--undo` brings it back.
 
 ## Limits
 

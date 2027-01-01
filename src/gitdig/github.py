@@ -5,7 +5,7 @@ import re
 import time
 from datetime import datetime
 from pathlib import PurePosixPath
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
@@ -156,7 +156,7 @@ class GitHub:
         if (
             match
             and int(match[1], 16) == len(match[0]) - 4
-            and match[3] == f"refs/heads/{branch}".encode()
+            and (branch == "HEAD" or match[3] == f"refs/heads/{branch}".encode())
         ):
             return match[2].decode()
         return None
@@ -177,6 +177,25 @@ class GitHub:
         release = response.json()
         self._keep(key, _pick(release, RELEASE))
         return release
+
+    def latest_tag(self, repo: str) -> str | None:
+        """The latest release's tag from where github.com redirects, which takes no API request;
+        None when there is no release. Never sends the token. GitHubError for any other answer."""
+        where = f"{GIT}/{repo}/releases/latest"
+        for _ in range(3):  # A renamed repository first redirects to the same page of its new name.
+            response = self.http.get(where, follow_redirects=False)
+            where = response.headers.get("location", "") if response.is_redirect else ""
+            path = unquote(urlsplit(where).path)
+            if not (where.startswith(f"{GIT}/") and path.endswith("/releases/latest")):
+                break
+        if path.endswith("/releases"):
+            return None
+        if "/releases/tag/" in path:
+            return path.split("/releases/tag/", 1)[1]
+        limit = " (a rate limit)" if response.status_code == 429 else ""
+        raise GitHubError(
+            f"github.com answered HTTP {response.status_code}{limit} when asked for its latest release"
+        )
 
     def tree(self, repo: str, revision: str) -> tuple[list[str], bool]:
         """Paths of the readable files at this revision, and whether GitHub cut the list.

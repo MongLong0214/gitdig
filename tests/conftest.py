@@ -50,6 +50,7 @@ class World:
             "topics": [],
             "license": None,
             "pushed_at": "2026-11-02T10:00:00Z",
+            "created_at": "2025-03-10T10:00:00Z",
             "archived": False,
             "fork": False,
         } | item
@@ -68,6 +69,8 @@ class World:
     def answer(self, request: httpx.Request) -> httpx.Response:
         signed = "authorization" in request.headers
         host, path = request.url.host, request.url.path
+        if host == "github.com" and path.endswith("/releases/latest"):
+            return self._latest(path.removesuffix("/releases/latest").lstrip("/"), signed)
         if host == "github.com":
             return self._upload_pack(request, signed)
         if host == "raw.githubusercontent.com":
@@ -125,6 +128,17 @@ class World:
             return httpx.Response(200, content=b"0000")
         line = f"{repo['sha']} HEAD symref-target:refs/heads/{repo['item']['default_branch']}\n"
         return httpx.Response(200, content=f"{len(line) + 4:04x}{line}0000".encode())
+
+    def _latest(self, name: str, signed: bool) -> httpx.Response:
+        """Like github.com: a redirect to the latest release's tag page, or to the releases page
+        when there is none."""
+        repo = self._repo(name, signed)
+        if repo is None:
+            return httpx.Response(404)
+        release = repo["release"]
+        where = f"releases/tag/{release['tag']}" if release else "releases"
+        location = f"https://github.com/{repo['item']['full_name']}/{where}"
+        return httpx.Response(302, headers={"location": location})
 
     def _raw(self, repo: dict, ref_and_file: str) -> str | bytes | None:
         """A file by revision, by refs/tags/TAG, or by a tag name without a slash, like GitHub."""

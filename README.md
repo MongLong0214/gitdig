@@ -57,14 +57,16 @@ You get one verdict: what fits, its biggest catch, how to start, and links to th
 
 **Found something for later?** Say “save this”. gitdig keeps the answer on your computer with why you saved it, the commit and the date. Ask “what did I save?” in any session, or run `gitdig saved` offline. It stars nothing on GitHub.
 
+**Nothing fits yet?** Say “follow this question”. Later, ask “what changed?” in any session. gitdig looks at every question you follow and shows only a project that now fits, or a missing feature that is now in a release. Nothing runs in between and nothing notifies you.
+
 **Who does what.** Your session thinks, on the plan you already pay for. gitdig searches GitHub, reads the source at a fixed revision and prints a link only after finding the quoted text in that file. It calls no model and reads no credentials of either tool.
 
-- `gitdig setup` writes one skill file for each tool you have: `~/.claude/skills/gitdig` and `~/.agents/skills/gitdig`. Delete those folders and run `uv tool uninstall gitdig` to remove it. Saved projects are in `~/.gitdig`.
+- `gitdig setup` writes one skill file for each tool you have: `~/.claude/skills/gitdig` and `~/.agents/skills/gitdig`. Delete those folders and run `uv tool uninstall gitdig` to remove it. Saved projects and followed questions are in `~/.gitdig`.
 - Codex may ask for network access, because its sandbox blocks it by default.
 - If you hit GitHub’s rate limit, wait until the retry time shown by gitdig. To stay under it, gitdig reuses a project’s details for an hour and its file list for a day, from your temporary folder. Not on Windows yet.
 - From a clone: `uv sync`, then `uv run gitdig --help`. Tests: `uv run pytest`.
 
-Not built yet: following and running on a local model without Codex or Claude Code.
+Not built yet: running on a local model without Codex or Claude Code.
 
 ## Compared with GitHub search
 
@@ -79,9 +81,7 @@ One question, the captions one above, on January 1, 2027. We looked at the first
 
 This is one question on one day, not a benchmark. gitdig uses the same GitHub search with better words, then reads at most three projects, so it can miss good ones. In Claude Code the same question also gave WhisperLiveKit, and left RealtimeSTT as “needs checking”.
 
-## What we’re building
-
-- **Follow a question.** Find out when a release changes the answer.
+## What’s next
 
 Today, gitdig runs inside Codex or Claude Code. Standalone local model support is planned. [See the product plan](docs/PRD.md).
 
