@@ -200,6 +200,8 @@ it out.
   else, for example `{"os": "windows", "version": "10", "memory_gb": 8}`.
 - `what` and `needs`: `os` (each supported system with its minimum version, or `""`), `chip`
   (`["arm64", "x86_64"]`), `memory` (GB), `gpu` (`["nvidia"]`) or `other` (one line of text).
+- Before you call something not stated, read the install and requirements pages in the file list, such as
+  `docs/install.md`. They often say what the README does not.
 - List only what the project states, each with its quote. Do not fill in what it leaves out.
 
 A conflict does not remove a project: say what conflicts and let the person decide. Say what matches, what
