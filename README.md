@@ -2,7 +2,7 @@
 
 **Discover open source you didn’t know to search for.**
 
-Ask in the Codex or Claude Code session you already have:
+Ask in the session you already have. Codex: `$gitdig`. Claude Code: `/gitdig`.
 
 > **$gitdig Can I get timestamped captions while someone is still talking?**
 >
@@ -21,7 +21,7 @@ Ask in the Codex or Claude Code session you already have:
 
 ### No question yet? Just pick a field
 
-Type `$gitdig` alone, choose **Audio & Music** from the list, and find out what you could be doing:
+Type `$gitdig` or `/gitdig` alone, choose **Audio & Music** from the list, and find out what you could be doing:
 
 | You could | With | The catch |
 |---|---|---|
@@ -57,7 +57,7 @@ You get one verdict: what fits, its biggest catch, how to start, and links to th
 
 - `gitdig setup` writes one skill file for each tool you have: `~/.claude/skills/gitdig` and `~/.agents/skills/gitdig`. Delete those folders and run `uv tool uninstall gitdig` to remove it.
 - Codex may ask for network access, because its sandbox blocks it by default.
-- If you reach GitHub’s limit for signed-out use, start your session with `GITHUB_TOKEN=$(gh auth token)` set.
+- If you hit GitHub’s rate limit, wait until the retry time shown by gitdig.
 - From a clone: `uv sync`, then `uv run gitdig --help`. Tests: `uv run pytest`.
 
 Not built yet: saving, following and running on a local model without Codex or Claude Code.
