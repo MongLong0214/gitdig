@@ -19,6 +19,20 @@ Ask in the Codex or Claude Code session you already have:
 
 **GitHub search can find it too, if you know to type “streaming asr”.** The question itself returns nothing. “Live captions” and “realtime speech to text” leave it out of their first ten results. [How we compared](#compared-with-github-search)
 
+### No question yet? Just pick a field
+
+Type `$gitdig` alone, choose **Audio & Music** from the list, and find out what you could be doing:
+
+| You could | With | The catch |
+|---|---|---|
+| Turn a recording into MIDI | [NeuralNote](https://github.com/DamRsn/NeuralNote/blob/e993b7d8e89fc1ce8c36fa3ba6722709fd945d5e/README.md?plain=1#L3-L3) | Hardware testing covers only a few computers and GPUs |
+| Split a song into stems | [Stem Fission](https://github.com/facebookresearch/stem-fission/blob/5f4ab8b5a12427bba01634497e80f1692f2d6693/stem_fission/cli.py#L65-L65) | The first run downloads model weights |
+| Master a mix against a reference | [Matchering](https://github.com/sergree/matchering/blob/d3b3bc2f5a62d7da45e194f70b2f8e37ea4a8803/src/matchering/core.py#L189-L189) | You need a reference track or a saved profile |
+| Tune a guitar by ear and on screen | [GuitarTuner](https://github.com/TomSchimansky/GuitarTuner/blob/882a2f0d193d72ba48a864b7fe94fb983e23062d/README.md?plain=1#L10-L10) | Only macOS has a prebuilt app. Windows requires running Python |
+| Cut silence from spoken audio | [Silence Removal](https://github.com/mauriciovander/silence-removal/blob/d52bb0d90543f25eae339e6493bb4a7d4871bd98/vad.py#L67-L67) | The script expects two channels and writes each to a separate file |
+
+*The list gitdig printed on the same install. Each link opens the line it checked; for NeuralNote and GuitarTuner that line is documentation.* Your topic isn’t in the list? Type it: `$gitdig Korean typefaces`.
+
 ## Try it
 
 gitdig works inside the Codex or Claude Code session you already have. With [uv](https://docs.astral.sh/uv/) installed:
@@ -35,7 +49,7 @@ Then ask, in any language:
 
 You get one verdict: what fits, its biggest catch, how to start, and links to the source lines gitdig checked. It flags what it couldn’t verify and doesn’t run the recommended apps. Then change your mind in the same conversation: “it also has to be free for commercial use”.
 
-**Nothing particular in mind?** Type just `/gitdig` or `$gitdig` and pick a field such as Audio & Music, or name any topic of your own. You get up to five different things you can do, with one project for each. Pick one to compare alternatives.
+**Exploring a field?** You get up to five different things you can do, with one project for each. Pick a number to compare alternatives, add a condition, or say “back”.
 
 **Wondering about a tool you already use?** Paste its GitHub link, with a reason if you have one: `/gitdig https://github.com/openai/whisper same job, easier to install`. You get what you would gain, what you would lose and what blocks the move, or a plain “keep it”.
 
