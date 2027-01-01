@@ -9,7 +9,7 @@ from importlib.metadata import version
 
 import httpx
 
-from gitdig import install, read, verdict
+from gitdig import install, read, saved, verdict
 from gitdig.github import GitHub, Problem
 from gitdig.verdict import clean
 
@@ -50,6 +50,28 @@ def parser() -> Parser:
         "--find", metavar="PATTERN", help="print only matching lines (regular expression, any case)"
     )
     commands.add_parser("check", help="check a verdict given as JSON on stdin")
+    keep = commands.add_parser(
+        "save",
+        help="check one project from a result and save it for later",
+        description="gitdig save OWNER/NAME reads the same JSON as gitdig check on stdin, checks "
+        "only that project and saves the result under ~/.gitdig/saved.",
+    )
+    keep.add_argument("name", metavar="OWNER/NAME")
+    reopen = commands.add_parser(
+        "saved",
+        help="list saved projects, or print one; works offline",
+        description="gitdig saved lists saved projects, newest first. gitdig saved OWNER/NAME "
+        "prints its entries with their reports. Nothing is fetched.",
+    )
+    reopen.add_argument("name", nargs="?", metavar="OWNER/NAME")
+    reopen.add_argument(
+        "--from", dest="first", type=int, default=1, metavar="N", help="start at the Nth"
+    )
+    remove = commands.add_parser(
+        "unsave", help="remove a saved project; --undo brings it back with all its entries"
+    )
+    remove.add_argument("name", metavar="OWNER/NAME")
+    remove.add_argument("--undo", action="store_true", help="bring back what was removed")
     commands.add_parser("setup", help="install the gitdig skill for Claude Code and Codex")
     return top
 
@@ -60,7 +82,17 @@ def main(argv: list[str] | None = None, transport: httpx.BaseTransport | None = 
         if args.command == "setup":
             show(install.setup())
             return 0
-        data = _stdin() if args.command == "check" else None
+        # Saved projects are reopened offline: no network client is made for them.
+        if args.command == "saved":
+            if args.name:
+                show(saved.entries(args.name, args.first))
+            else:
+                show(saved.listing(args.first, say))
+            return 0
+        if args.command == "unsave":
+            show(saved.undo(args.name) if args.undo else saved.unsave(args.name))
+            return 0
+        data = _stdin(args) if args.command in ("check", "save") else None
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         headers = {"User-Agent": f"gitdig/{version('gitdig')}"}
         with httpx.Client(
@@ -90,6 +122,9 @@ def _run(args: argparse.Namespace, data: object, github: GitHub) -> int:
     if args.command == "check":
         show(verdict.check(github, data, say))
         return 0
+    if args.command == "save":
+        show(saved.save(github, args.name, data, say))
+        return 0
     repo, revision = read.target(args.target)
     if revision is None:
         if args.paths or args.find is not None:
@@ -107,15 +142,16 @@ def _run(args: argparse.Namespace, data: object, github: GitHub) -> int:
     return 0 if printed else 1
 
 
-def _stdin() -> object:
+def _stdin(args: argparse.Namespace) -> object:
+    command = "gitdig save OWNER/NAME" if args.command == "save" else "gitdig check"
     if sys.stdin.isatty():
         raise Problem(
-            "gitdig check reads the verdict as JSON on stdin: gitdig check < verdict.json"
+            f"gitdig {args.command} reads the verdict as JSON on stdin: {command} < verdict.json"
         )
     try:
         return json.loads(sys.stdin.read())
     except json.JSONDecodeError as error:
         raise Problem(
-            f"gitdig check needs JSON on stdin: {error.msg} at line {error.lineno}, "
+            f"gitdig {args.command} needs JSON on stdin: {error.msg} at line {error.lineno}, "
             f"column {error.colno}."
         ) from None

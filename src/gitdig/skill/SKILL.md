@@ -1,7 +1,7 @@
 ---
 name: gitdig
 description: Find open source on GitHub that does what someone needs, with each must-have checked in the project's source. Use when the person wants a tool, app or library for a job, an alternative to one they use, to know whether a project meets a condition, or to browse a field without a need in mind. Not for questions about the code in the current workspace.
-allowed-tools: Bash(gitdig search *) Bash(gitdig read *) Bash(gitdig check *)
+allowed-tools: Bash(gitdig search *) Bash(gitdig read *) Bash(gitdig check *) Bash(gitdig save *) Bash(gitdig saved) Bash(gitdig saved *) Bash(gitdig unsave *)
 ---
 
 # gitdig
@@ -18,6 +18,7 @@ your quotes. Take candidates and evidence only from it: not from memory, web sea
   "Compare with what they use".
 - **A question about one project**, such as "does it work offline?": answer that first. Go to step 1 with
   the question as the must-have and read only that project. Offer alternatives after the answer.
+- **Saving, or something they saved:** go to "Save for later".
 - **Something they want done, or a condition:** go to step 1.
 
 Fields: Local AI, Agents & Automation, Developer Tools, Audio & Music, Image & Video, Data & Search, and
@@ -225,6 +226,25 @@ printed "Fits without" line, if there is one. Ask; do not relax it yourself.
 Keep the earlier must-haves, add or replace the one they named, and say which list you are using now.
 Judge the projects you already read first, opening more of their files at the same revision if needed.
 Search again only if none of them fits. Then run `gitdig check` again with the whole new list.
+
+## Save for later
+
+Save only when they ask, such as "save this" or "keep number 2". Give `gitdig save` the same JSON you last
+gave `gitdig check` for that project. It keeps that project only and checks it again:
+
+```sh
+gitdig save OWNER/NAME <<'EOF'
+{"must_haves": ["..."], "repositories": [{"...": "..."}]}
+EOF
+```
+
+The checked answer is stored on their computer with the reason, the commit and the date. It stars nothing and
+watches nothing. The same project saved for another reason keeps both.
+
+- `gitdig saved` lists what they saved, and `gitdig saved OWNER/NAME` reopens it. Show what it prints with
+  its date, and do not search or check again unless they ask. It says what was true then, not now.
+- `gitdig unsave OWNER/NAME` removes it. Tell them `gitdig unsave OWNER/NAME --undo` brings it back.
+- If a sandbox blocks writing to `~/.gitdig`, ask to run that one command with permission.
 
 ## Limits
 

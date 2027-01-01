@@ -55,14 +55,16 @@ You get one verdict: what fits, its biggest catch, how to start, and links to th
 
 **Will it run here?** Ask about your computer, or name another one: “on a Windows 10 laptop with 8 GB”. gitdig compares it with what the project publishes and says what matches, what conflicts and what nobody stated. It doesn’t measure speed. For your own computer, your session sees only the system and version, chip, memory and GPU maker.
 
+**Found something for later?** Say “save this”. gitdig keeps the answer on your computer with why you saved it, the commit and the date. Ask “what did I save?” in any session, or run `gitdig saved` offline. It stars nothing on GitHub.
+
 **Who does what.** Your session thinks, on the plan you already pay for. gitdig searches GitHub, reads the source at a fixed revision and prints a link only after finding the quoted text in that file. It calls no model and reads no credentials of either tool.
 
-- `gitdig setup` writes one skill file for each tool you have: `~/.claude/skills/gitdig` and `~/.agents/skills/gitdig`. Delete those folders and run `uv tool uninstall gitdig` to remove it.
+- `gitdig setup` writes one skill file for each tool you have: `~/.claude/skills/gitdig` and `~/.agents/skills/gitdig`. Delete those folders and run `uv tool uninstall gitdig` to remove it. Saved projects are in `~/.gitdig`.
 - Codex may ask for network access, because its sandbox blocks it by default.
 - If you hit GitHub’s rate limit, wait until the retry time shown by gitdig.
 - From a clone: `uv sync`, then `uv run gitdig --help`. Tests: `uv run pytest`.
 
-Not built yet: saving, following and running on a local model without Codex or Claude Code.
+Not built yet: following and running on a local model without Codex or Claude Code.
 
 ## Compared with GitHub search
 
@@ -79,7 +81,7 @@ This is one question on one day, not a benchmark. gitdig uses the same GitHub se
 
 ## What we’re building
 
-- **Follow a question.** Save a project for later, or follow the problem to find out when a release changes the answer.
+- **Follow a question.** Find out when a release changes the answer.
 
 Today, gitdig runs inside Codex or Claude Code. Standalone local model support is planned. [See the product plan](docs/PRD.md).
 
