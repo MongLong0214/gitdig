@@ -1,6 +1,6 @@
 ---
 name: gitdig
-description: Find open source on GitHub that does what someone needs, with each must-have checked in the project's source. Use when the person wants a tool, app or library for a job, an alternative to one they use, or to know whether a project meets a condition. Not for questions about the code in the current workspace.
+description: Find open source on GitHub that does what someone needs, with each must-have checked in the project's source. Use when the person wants a tool, app or library for a job, an alternative to one they use, to know whether a project meets a condition, or to browse a field without a need in mind. Not for questions about the code in the current workspace.
 allowed-tools: Bash(gitdig search *) Bash(gitdig read *) Bash(gitdig check *)
 ---
 
@@ -8,6 +8,51 @@ allowed-tools: Bash(gitdig search *) Bash(gitdig read *) Bash(gitdig check *)
 
 You do the thinking. The `gitdig` command searches GitHub, reads files at a fixed revision and checks
 your quotes. Take candidates and evidence only from it: not from memory, web search or a clone.
+
+## Where to start
+
+- **Nothing after the command:** show the fields below as a numbered list, in the person's language, then
+  stop and wait. Run no command before they choose.
+- **A field or topic**, such as "Audio & Music" or "한글 서체": go to "Explore a field".
+- **Something they want done, a condition or a project:** go to step 1.
+
+Fields: Local AI, Agents & Automation, Developer Tools, Audio & Music, Image & Video, Data & Search, and
+"More". Under the list say that any other topic works too. "More" shows: Web & Design, Writing &
+Documents, Privacy & Security, Home & Devices, Games & Graphics, Science & Learning.
+
+## Explore a field
+
+The topic is the person's own words. Keep them exactly, and never swap in a broader or similar field. If
+little exists for it, say that instead.
+
+1. Think of different things people get done in this field, beyond the best known one. In audio,
+   splitting stems and lining up takes are different jobs; two stem splitters are one job.
+2. Search for the jobs, not the field name: up to five queries in one `gitdig search`, written as in
+   step 2 below. When the topic belongs to a language or country, add queries in that language.
+3. Choose up to five jobs with one project each, by fit and not fame. Three real ones beat five with
+   filler. Read each project, and the file that shows it really does the job.
+4. Check the list:
+
+   ```sh
+   gitdig check <<'EOF'
+   {"topic": "THE PERSON'S WORDS",
+    "jobs": [{"job": "what gets done", "name": "OWNER/NAME", "revision": "FULL REVISION FROM READ",
+      "kind": "app", "gets": "what the person gets", "catch": "the biggest catch",
+      "path": "src/split.py", "quote": "copied exactly"}]}
+   EOF
+   ```
+
+   Quote the line that does the job or says it does, not an import or a parameter.
+
+5. Show the printed list, job first, with its numbers, kinds and links. Then say they can pick a number to
+   compare alternatives for that job, add a condition, or name another topic.
+
+**When they pick a job,** it becomes the need. Go to step 1 with that job and every condition they have
+given so far, and compare up to three projects, the one already shown included.
+
+**When they go back,** show the earlier list again from this conversation, without searching. Conditions
+they have given stay: name them under the list, say it was not checked against any added since, and
+apply them to the next job they pick. A new `gitdig` request with its own topic or need starts clean.
 
 ## 1. Settle the need
 
@@ -71,7 +116,8 @@ EOF
 - `status`: `met` when the files show it, `unmet` when they show the opposite, `unknown` when they do
   not settle it. Never stretch a quote to reach `met`.
 - `quote`: one or a few consecutive lines copied exactly from what `gitdig read` printed.
-- `kind`: `app` (people run it), `library` (code to build on) or `demo` (an example or prototype).
+- `kind`: `app` (people run it), `library` (code to build on), `resource` (files used as they
+  are, such as a font or dataset) or `demo` (an example or prototype).
 - `successor`: the project its maintainers say to use instead, or empty.
 - Judge every repository you read against every must-have, including the ones that fail.
 
