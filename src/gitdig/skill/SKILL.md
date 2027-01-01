@@ -196,14 +196,16 @@ it out.
 ```
 
 - `device`: `"this"` for the computer you run on; gitdig reads its system, chip, memory and GPU by itself,
-  so do not look them up. When they name another one, give only what they said, for example
-  `{"os": "windows", "memory_gb": 8}`.
+  so do not look them up. When they name another one, give everything they said and nothing
+  else, for example `{"os": "windows", "version": "10", "memory_gb": 8}`.
 - `what` and `needs`: `os` (each supported system with its minimum version, or `""`), `chip`
   (`["arm64", "x86_64"]`), `memory` (GB), `gpu` (`["nvidia"]`) or `other` (one line of text).
 - List only what the project states, each with its quote. Do not fill in what it leaves out.
 
 A conflict does not remove a project: say what conflicts and let the person decide. Say what matches, what
-conflicts and what is unknown. This compares published requirements; never say it will be fast or smooth.
+conflicts and what is unknown. When the project does not state something, the answer is that it is not
+stated, never that it will probably run. This compares published requirements: do not say how fast or
+smooth it will be.
 
 ## 5. Answer
 

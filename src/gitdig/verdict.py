@@ -617,7 +617,7 @@ def _closest(results: list[Result]) -> str | None:
     """When nothing fits: the first project in ranked order that one must-have keeps from fitting."""
     for result in results:
         missing = [check for check in result.checks if check.status != "met"]
-        if len(missing) == 1:
+        if len(missing) == 1 < len(result.checks):  # Dropping the only must-have leaves no need.
             must_have = one_line(missing[0].must_have)
             return f'Fits without "{must_have}": {result.repo.name}. Not applied; ask first.'
     return None
