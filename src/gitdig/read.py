@@ -185,8 +185,13 @@ def files(
     for index, (spec, path, first, last) in enumerate(wanted):
         if path.endswith("/"):
             if tree is None:
-                github.record(repo)  # The tree request carries the token: refuse private first.
+                # The tree request carries the token: refuse private first. Without a token
+                # GitHub lists only public repositories, and the record only says why nothing was.
+                if github.token:
+                    github.record(repo)
                 tree, truncated = github.tree(repo, revision)
+                if not (tree or github.token):
+                    github.record(repo)
                 if truncated:
                     say(f"GitHub listed only part of the files in {repo}: it is too large.")
             lines = [p for p in tree if path == "/" or p.startswith(path)]

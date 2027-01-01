@@ -98,7 +98,6 @@ def test_read_names_the_latest_release_in_one_more_request(world, run):
     assert "\nlast push: 2026-11-02\nlatest release: v1.8.2 (2026-10-01)\narchived: no\n" in out
     assert [r.url.path for r in world.sent("api.github.com")] == [
         "/repos/acme/captions",
-        "/repos/acme/captions/commits/main",
         f"/repos/acme/captions/git/trees/{sha}",
         "/repos/acme/captions/releases/latest",
     ]
@@ -120,7 +119,7 @@ def test_read_names_the_release_files_from_the_same_answer(world, run):
         "\nlatest release: v2.0 (2026-12-01)\nrelease files: app_arm64.dmg, app_x64.exe\n"
         "archived: no\n" in out
     )
-    assert len(world.sent("api.github.com")) == 4
+    assert len(world.sent("api.github.com")) == 3
     assert err == ""
 
 
@@ -146,7 +145,7 @@ def test_read_without_a_release_says_none_and_nothing_else(world, captions, run)
 
     assert code == 0
     assert "\nlast push: 2026-11-02\nlatest release: none\narchived: no\n" in out
-    assert len(world.sent("api.github.com")) == 4
+    assert len(world.sent("api.github.com")) == 3
     assert err == ""
 
 

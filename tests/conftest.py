@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 import sys
+import tempfile
 
 import httpx
 import pytest
@@ -62,8 +63,13 @@ class World:
         self.requests.append(request)
         if self.override:
             return self.override(request)
+        return self.answer(request)
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
         signed = "authorization" in request.headers
         host, path = request.url.host, request.url.path
+        if host == "github.com":
+            return self._upload_pack(request, signed)
         if host == "raw.githubusercontent.com":
             owner, name, ref_and_file = path.lstrip("/").split("/", 2)
             repo = self._repo(f"{owner}/{name}", signed)
@@ -88,6 +94,8 @@ class World:
         if len(parts) == 4:
             return httpx.Response(200, json=repo["item"])
         if parts[4] == "commits":
+            if repo["sha"] is None:
+                return httpx.Response(409, json={"message": "Git Repository is empty."})
             return httpx.Response(200, text=repo["sha"])
         if parts[4] == "releases":
             release = repo["release"]
@@ -101,6 +109,22 @@ class World:
             return httpx.Response(404)
         tree = [{"path": p, "type": "blob"} for p in repo["files"]]
         return httpx.Response(200, json={"sha": repo["sha"], "tree": tree, "truncated": False})
+
+    def _upload_pack(self, request: httpx.Request, signed: bool) -> httpx.Response:
+        """git's protocol v2 ls-refs for HEAD, like github.com: one pkt-line and a flush, or only
+        the flush for an empty repository."""
+        match = re.fullmatch(r"/([^/]+/[^/]+)\.git/git-upload-pack", request.url.path)
+        if not match or request.method != "POST" or b"command=ls-refs" not in request.content:
+            return httpx.Response(404)
+        if request.headers.get("git-protocol") != "version=2":
+            return httpx.Response(400)
+        repo = self._repo(match[1], signed)
+        if repo is None:
+            return httpx.Response(401, text="Repository not found.")
+        if repo["sha"] is None:
+            return httpx.Response(200, content=b"0000")
+        line = f"{repo['sha']} HEAD symref-target:refs/heads/{repo['item']['default_branch']}\n"
+        return httpx.Response(200, content=f"{len(line) + 4:04x}{line}0000".encode())
 
     def _raw(self, repo: dict, ref_and_file: str) -> str | bytes | None:
         """A file by revision, by refs/tags/TAG, or by a tag name without a slash, like GitHub."""
@@ -135,10 +159,12 @@ def _matches(item: dict, words: list[str]) -> bool:
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
-    home, bin_ = tmp_path / "home", tmp_path / "bin"
-    home.mkdir()
-    bin_.mkdir()
+    home, bin_, temp = tmp_path / "home", tmp_path / "bin", tmp_path / "tmp"
+    for folder in (home, bin_, temp):
+        folder.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    # The system temporary directory, where answers fetched without a token are kept.
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
     monkeypatch.setenv("PATH", str(bin_))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
         monkeypatch.delenv(name, raising=False)
