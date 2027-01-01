@@ -1,6 +1,7 @@
 """Read public GitHub repositories: search, repository record, head, tree and file text."""
 
 import os
+import re
 import time
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -8,8 +9,30 @@ from urllib.parse import quote
 
 import httpx
 
+from gitdig import cache
+
 API = "https://api.github.com"
 RAW = "https://raw.githubusercontent.com"
+GIT = "https://github.com"
+HOUR = 60 * 60
+COMMIT = re.compile(r"[0-9a-f]{40}")
+# git's protocol v2 asked for where HEAD points: one pkt-line, then a flush.
+ADVERTISED = re.compile(rb"([0-9a-f]{4})([0-9a-f]{40}) HEAD symref-target:(\S+)\n?0000")
+# The fields a cache keeps and their types. An entry that does not fit is ignored.
+RECORD = {
+    "full_name": str,
+    "default_branch": str,
+    "private": bool,
+    "description": str | None,
+    "license": {"spdx_id": str | None},
+    "pushed_at": str | None,
+    "archived": bool,
+    "parent": {"full_name": str | None},
+}
+RELEASE = {"tag_name": str, "published_at": str | None, "assets": [{"name": str}]}
+TREE = {"paths": [str], "truncated": bool}
+# pkt-lines: ls-refs, agent, delimiter, symrefs, ref-prefix HEAD, flush.
+LS_REFS = b"0014command=ls-refs\n0011agent=gitdig\n0001000csymrefs\n0014ref-prefix HEAD\n0000"
 
 BINARY = set(
     ".png .jpg .jpeg .gif .bmp .ico .webp .tif .tiff .svg .psd .pdf .zip .gz .tgz .bz2 .xz .7z"
@@ -78,13 +101,26 @@ class GitHub:
         # Private code must never reach the session, whatever the query or token allows.
         return [item for item in response.json()["items"] if item.get("private") is False]
 
+    def _cached(self, key: str, max_age: float) -> object:
+        # A token can see private repositories: with one, nothing is kept or reused.
+        return None if self.token else cache.get(key, max_age)
+
+    def _keep(self, key: str, value: object) -> None:
+        if not self.token:
+            cache.put(key, value)
+
     def record(self, repo: str) -> dict:
         """The repository record. Refuses a private repository, whatever the token allows."""
-        response = self._api(f"/repos/{repo}")
-        if response.status_code == 404:
-            raise GitHubError(f"GitHub has no public repository {repo}. Check the name.")
-        _ensure_ok(response)
-        record = response.json()
+        key = f"record {repo.lower()}"
+        record = self._cached(key, HOUR)
+        if not _fits(record, RECORD):
+            response = self._api(f"/repos/{repo}")
+            if response.status_code == 404:
+                raise GitHubError(f"GitHub has no public repository {repo}. Check the name.")
+            _ensure_ok(response)
+            record = response.json()
+            if record.get("private") is False:
+                self._keep(key, _pick(record, RECORD))
         if record.get("private") is not False:
             raise GitHubError(
                 f"{record.get('full_name') or repo} is private. gitdig reads only public repositories."
@@ -92,6 +128,9 @@ class GitHub:
         return record
 
     def head(self, repo: str, branch: str) -> str | None:
+        """The newest commit on the branch, always asked afresh."""
+        if sha := self._advertised(repo, branch):
+            return sha
         response = self._api(
             f"/repos/{repo}/commits/{quote(branch)}", accept="application/vnd.github.sha"
         )
@@ -100,16 +139,52 @@ class GitHub:
         _ensure_ok(response)
         return response.text.strip()
 
+    def _advertised(self, repo: str, branch: str) -> str | None:
+        """The commit HEAD points to, from git's own protocol on github.com, which does not count
+        against the API limit. Never sends the token. None for anything but the expected answer."""
+        headers = {
+            "Git-Protocol": "version=2",
+            "Content-Type": "application/x-git-upload-pack-request",
+        }
+        try:
+            response = self.http.post(
+                f"{GIT}/{repo}.git/git-upload-pack", content=LS_REFS, headers=headers, timeout=10
+            )
+        except httpx.HTTPError:
+            return None
+        match = ADVERTISED.fullmatch(response.content) if response.status_code == 200 else None
+        if (
+            match
+            and int(match[1], 16) == len(match[0]) - 4
+            and match[3] == f"refs/heads/{branch}".encode()
+        ):
+            return match[2].decode()
+        return None
+
     def release(self, repo: str) -> dict | None:
         """The latest release, or None when the repository has none."""
+        key = f"release {repo.lower()}"
+        kept = self._cached(key, HOUR)
+        if kept == {}:  # Kept for a repository with no release.
+            return None
+        if _fits(kept, RELEASE):
+            return kept
         response = self._api(f"/repos/{repo}/releases/latest")
         if response.status_code == 404:
+            self._keep(key, {})
             return None
         _ensure_ok(response)
-        return response.json()
+        release = response.json()
+        self._keep(key, _pick(release, RELEASE))
+        return release
 
     def tree(self, repo: str, revision: str) -> tuple[list[str], bool]:
-        """Paths of the readable files at this revision, and whether GitHub cut the list."""
+        """Paths of the readable files at this revision, and whether GitHub cut the list.
+        Kept only by full commit, so it can never be out of date."""
+        key = f"tree {repo.lower()} {revision}" if COMMIT.fullmatch(revision) else ""
+        kept = self._cached(key, cache.DAY) if key else None
+        if _fits(kept, TREE):
+            return kept["paths"], kept["truncated"]
         response = self._api(f"/repos/{repo}/git/trees/{quote(revision)}", {"recursive": "1"})
         if response.status_code in (404, 409, 422):
             return [], False
@@ -120,7 +195,10 @@ class GitHub:
             for entry in body["tree"]
             if entry["type"] == "blob" and readable(entry["path"])
         ]
-        return paths, bool(body.get("truncated"))
+        truncated = bool(body.get("truncated"))
+        if key:
+            self._keep(key, {"paths": paths, "truncated": truncated})
+        return paths, truncated
 
     def file(self, repo: str, revision: str, path: str) -> str:
         """The whole file text at this revision (or refs/tags/TAG). Never sends the token."""
@@ -139,6 +217,26 @@ def _ensure_ok(response: httpx.Response) -> None:
         raise GitHubError(
             f"GitHub answered HTTP {response.status_code} for {response.url.path}. Try again later."
         )
+
+
+def _pick(value: object, shape: object) -> object:
+    """Only the fields in shape: all a cache keeps."""
+    if isinstance(shape, dict):
+        value = value or {}
+        return {name: _pick(value.get(name), kind) for name, kind in shape.items()}
+    if isinstance(shape, list):
+        return [_pick(item, shape[0]) for item in value or []]
+    return value
+
+
+def _fits(value: object, shape: object) -> bool:
+    if isinstance(shape, dict):
+        return isinstance(value, dict) and all(
+            _fits(value.get(name), kind) for name, kind in shape.items()
+        )
+    if isinstance(shape, list):
+        return isinstance(value, list) and all(_fits(item, shape[0]) for item in value)
+    return isinstance(value, shape)
 
 
 def readable(path: str) -> bool:
