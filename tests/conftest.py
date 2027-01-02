@@ -1,4 +1,4 @@
-"""A fake GitHub behind the httpx mock transport, and the CLI run against it."""
+"""A fake GitHub and a fake Ollama behind the httpx mock transport, and the CLI run against them."""
 
 import hashlib
 import io
@@ -25,6 +25,66 @@ README = "# captions\nLive captions with timestamps.\nStart with: captions --liv
 BLOCK = re.compile(
     r'<(data-[0-9a-f]{8}) (\w+)="([^"]*)" lines="(\d+)-(\d+) of (\d+)">\n(.*?)\n</\1>', re.S
 )
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def chat(answer: object, **fields) -> httpx.Response:
+    """Ollama's /api/chat reply carrying the answer, JSON unless it is text already."""
+    content = answer if isinstance(answer, str) else json.dumps(answer)
+    body = {
+        "model": "test",
+        "message": {"role": "assistant", "content": content},
+        "done": True,
+        "done_reason": "stop",
+        "prompt_eval_count": 1200,
+        "eval_count": 300,
+    }
+    return httpx.Response(200, json=body | fields)
+
+
+def step(body: dict) -> str:
+    """Which step a chat request is: plan, pick, files, or the repository it judges."""
+    properties = body["format"]["properties"]
+    if "queries" in properties:
+        return "plan"
+    if "checks" in properties:
+        return re.search(r"^Repository: (\S+)$", body["messages"][1]["content"], re.M)[1]
+    return "files" if properties["repositories"]["items"]["type"] == "object" else "pick"
+
+
+class Ollama:
+    """A fake Ollama on this computer: its installed models, what /api/show adds, the events of a
+    download, and each step's answer, a dict for the JSON content or a function of the request."""
+
+    def __init__(self):
+        self.installed: list[str] = []
+        self.shown: dict = {}
+        progress = [
+            {"status": "pulling 3f2a", "digest": "sha256:3f2a", "total": 1000, "completed": done}
+            for done in range(0, 1001, 25)
+        ]
+        self.pulled = [{"status": "pulling manifest"}, *progress, {"status": "success"}]
+        self.answers: dict[str, object] = {}
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/tags":
+            models = [{"name": name, "model": name} for name in self.installed]
+            return httpx.Response(200, json={"models": models})
+        body = json.loads(request.content)
+        if path == "/api/show":
+            # Like Ollama, a name without a tag is the :latest one.
+            if not {body["model"], f"{body['model']}:latest"} & set(self.installed):
+                return httpx.Response(404, json={"error": f"model '{body['model']}' not found"})
+            return httpx.Response(200, json={"modelfile": "", "details": {}} | self.shown)
+        if path == "/api/pull":
+            self.installed.append(body["model"])
+            lines = "".join(json.dumps(event) + "\n" for event in self.pulled)
+            return httpx.Response(200, content=lines.encode())
+        if path == "/api/chat":
+            answer = self.answers[step(body)]
+            return answer(request) if callable(answer) else chat(answer)
+        return httpx.Response(404)
 
 
 class World:
@@ -33,6 +93,7 @@ class World:
         self.repos: dict[str, dict] = {}
         self.renamed: dict[str, str] = {}
         self.override = None
+        self.ollama = Ollama()
 
     def add_repo(
         self, name: str, files: dict[str, str | bytes], release: dict | None = None, **item
@@ -69,6 +130,8 @@ class World:
     def answer(self, request: httpx.Request) -> httpx.Response:
         signed = "authorization" in request.headers
         host, path = request.url.host, request.url.path
+        if host in LOOPBACK:
+            return self.ollama.handle(request)
         if host == "github.com" and path.endswith("/releases/latest"):
             return self._latest(path.removesuffix("/releases/latest").lstrip("/"), signed)
         if host == "github.com":

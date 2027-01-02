@@ -1,5 +1,6 @@
 """gitdig: the shared CLI a Codex or Claude Code session calls to search GitHub, read public code at a
-fixed revision and check its verdict. Results on stdout, notes and problems on stderr."""
+fixed revision and check its verdict; gitdig ask does all of it with a model on this computer.
+Results on stdout, notes and problems on stderr."""
 
 import argparse
 import json
@@ -9,7 +10,7 @@ from importlib.metadata import version
 
 import httpx
 
-from gitdig import follow, install, read, saved, verdict
+from gitdig import ask, follow, install, local, read, saved, verdict
 from gitdig.github import GitHub, Problem
 from gitdig.verdict import clean
 
@@ -91,6 +92,14 @@ def parser() -> Parser:
     stop.add_argument("number", type=int, metavar="NUMBER")
     stop.add_argument("--undo", action="store_true", help="follow it again")
     commands.add_parser("setup", help="install the gitdig skill for Claude Code and Codex")
+    question = commands.add_parser(
+        "ask",
+        help="answer a need start to finish with a model on this computer, through Ollama",
+        description='gitdig ask "NEED" plans, searches, reads and judges with a local model '
+        "through Ollama, then checks every quote as gitdig check does. Only search terms and "
+        "public reads go to GitHub; nothing else leaves this computer.",
+    )
+    question.add_argument("need", metavar="NEED", help="what you need, in any language")
     return top
 
 
@@ -122,6 +131,8 @@ def main(argv: list[str] | None = None, transport: httpx.BaseTransport | None = 
         with httpx.Client(
             transport=transport, timeout=30.0, headers=headers, follow_redirects=True
         ) as http:
+            if args.command == "ask":
+                return _ask(args.need, GitHub(http, token), transport)
             return _run(args, data, GitHub(http, token))
     except KeyboardInterrupt:
         say("Cancelled.")
@@ -170,6 +181,16 @@ def _run(args: argparse.Namespace, data: object, github: GitHub) -> int:
     if text:
         show(text)
     return 0 if printed else 1
+
+
+def _ask(need: str, github: GitHub, transport: httpx.BaseTransport | None) -> int:
+    need = clean(need).strip()
+    if not need:
+        raise Problem('Say what you need: gitdig ask "live captions with timestamps"')
+    with local.Ollama(transport, say) as model:
+        model.ready()
+        show(ask.answer(need, model.ask, github, say))
+    return 0
 
 
 def _stdin(args: argparse.Namespace) -> object:
